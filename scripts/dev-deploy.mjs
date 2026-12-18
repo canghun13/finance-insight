@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 const host = 'canghun13@ssh-canghun13.alwaysdata.net';
 const remote = '/home/canghun13/finance-insight-dev/public/build';
-const key = join(homedir(), '.ssh', 'laravel_deploy');
+const key = process.env.FINANCE_INSIGHT_SSH_KEY || join(homedir(), '.ssh', 'laravel_deploy');
 
 const sshOptions = [
     '-i', key,
