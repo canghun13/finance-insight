@@ -1,10 +1,16 @@
 <script setup lang="ts">
-const title: string = 'Finance Insight';
+import { ref, watch } from 'vue';
+import AppSidebar from './components/AppSidebar.vue';
+import AppHeader from './components/AppHeader.vue';
+import DashboardView from './components/DashboardView.vue';
+const menuOpen = ref(false);
+watch(menuOpen, (open) => { document.body.classList.toggle('menu-open', open); });
 </script>
-
 <template>
-    <main class="p-8">
-        <h1 class="text-3xl font-bold">{{ title }}</h1>
-        <p class="mt-4">Finance Insight 개발 환경 구축 완료</p>
-    </main>
+    <div class="app-shell" @keydown.esc="menuOpen = false">
+        <a class="skip-link" href="#main-content">본문으로 건너뛰기</a>
+        <button v-if="menuOpen" class="sidebar-backdrop" aria-label="메뉴 닫기" @click="menuOpen = false"></button>
+        <AppSidebar :open="menuOpen" @close="menuOpen = false" />
+        <div class="main-shell"><AppHeader @open-menu="menuOpen = true" /><main id="main-content" class="main-content" tabindex="-1"><DashboardView /><footer class="footer"><span>© Finance Insight</span><span>더 나은 투자 판단을 위한 시작</span></footer></main></div>
+    </div>
 </template>
