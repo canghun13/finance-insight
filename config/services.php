@@ -2,6 +2,12 @@
 
 return [
 
+    'dart' => [
+        'key' => env('DART_API_KEY'),
+        'minimum_companies' => 100,
+        'minimum_previous_ratio' => 0.5,
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Third Party Services
