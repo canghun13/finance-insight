@@ -2,15 +2,16 @@
 import type { Company } from '../company';
 import AppIcon from './AppIcon.vue';
 import CompanySearch from './CompanySearch.vue';
-defineProps<{ view: 'dashboard' | 'compare' | 'disclosures' }>();
-defineEmits<{ 'open-menu': []; select: [company: Company] }>();
+import type { AuthUser } from '../auth';
+defineProps<{ view: 'dashboard' | 'compare' | 'disclosures'; user: AuthUser | null; checking: boolean; loggingOut: boolean }>();
+defineEmits<{ 'open-menu': []; select: [company: Company]; auth: [mode: 'login' | 'register']; logout: [] }>();
 </script>
 <template>
     <header class="topbar">
         <div class="topbar-leading"><button class="icon-button menu-button" aria-label="메뉴 열기" @click="$emit('open-menu')"><AppIcon name="menu" /></button><span class="breadcrumb">워크스페이스 <AppIcon name="chevron" :size="14" /> <strong>{{ view === 'compare' ? '기업 비교' : view === 'disclosures' ? '공시정보' : '대시보드' }}</strong></span><span class="mobile-brand">Finance Insight</span></div>
         <div class="header-actions">
             <CompanySearch id="header-company" @select="$emit('select', $event)" />
-            <span class="header-divider"></span><button class="login-button" disabled title="준비 중">로그인</button><button class="signup-button" disabled title="준비 중">회원가입</button>
+            <span class="header-divider"></span><span v-if="checking" class="auth-checking" role="status">확인 중</span><template v-else-if="user"><span class="auth-user">{{ user.name }}님</span><button class="login-button" :disabled="loggingOut" @click="$emit('logout')">{{ loggingOut ? '처리 중…' : '로그아웃' }}</button></template><template v-else><button class="login-button" @click="$emit('auth', 'login')">로그인</button><button class="signup-button" @click="$emit('auth', 'register')">회원가입</button></template>
         </div>
     </header>
 </template>
