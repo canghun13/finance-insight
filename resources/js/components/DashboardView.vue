@@ -1,19 +1,144 @@
 <script setup lang="ts">
-import AppIcon from './AppIcon.vue';
-import MetricCard from './MetricCard.vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Company } from '../company';
-defineProps<{ selectedCompany: Company | null }>();
-const metrics = [
-    { label: '매출액', description: '기업 선택 후 확인할 수 있어요', icon: 'chart' as const },
-    { label: '영업이익', description: '기업 선택 후 확인할 수 있어요', icon: 'layers' as const },
-    { label: '당기순이익', description: '기업 선택 후 확인할 수 있어요', icon: 'compare' as const },
-    { label: '영업이익률', description: '기업 선택 후 확인할 수 있어요', icon: 'dashboard' as const },
-];
+import { metricAmount, operatingMargin, selectMetric } from '../financialMetrics';
+import MetricCard from './MetricCard.vue';
+
+type Meta = { fetched_at: string; stale: boolean };
+type Profile = { corp_name: string; corp_name_eng: string | null; ceo_nm: string | null; corp_cls: string | null; adres: string | null; hm_url: string | null; induty_code: string | null; est_dt: string | null; acc_mt: string | null };
+type Row = { rcept_no: string | null; sj_div: string; account_id: string | null; account_nm: string; account_detail: string | null; thstrm_nm: string | null; thstrm_amount: string | null; thstrm_add_amount: string | null; frmtrm_nm: string | null; frmtrm_amount: string | null; frmtrm_q_nm: string | null; frmtrm_q_amount: string | null; frmtrm_add_amount: string | null; bfefrmtrm_nm: string | null; bfefrmtrm_amount: string | null; ord: string | null; currency: string | null };
+type Result<T> = { data: T | null; meta: Meta };
+const props = defineProps<{ selectedCompany: Company | null }>();
+const currentYear = new Date().getFullYear();
+const year = ref(String(currentYear - 1));
+const report = ref('11011');
+const scope = ref('CFS');
+const profile = ref<Result<Profile> | null>(null);
+const detailCompany = ref<Company | null>(null);
+const financials = ref<Result<Row[]> | null>(null);
+const profileLoading = ref(false), financeLoading = ref(false);
+const profileError = ref(''), financeError = ref('');
+const profileAttempt = ref(0), financeAttempt = ref(0);
+const currentTab = ref('BS');
+let profileAbort: AbortController | undefined, financeAbort: AbortController | undefined;
+let profileSequence = 0, financeSequence = 0;
+let restoring = false;
+const tabs = [{ id: 'BS', label: '재무상태표' }, { id: 'IS', label: '손익계산서' }, { id: 'CIS', label: '포괄손익계산서' }, { id: 'CF', label: '현금흐름표' }, { id: 'SCE', label: '자본변동표' }];
+const years = Array.from({ length: currentYear - 2014 }, (_, i) => String(currentYear - i));
+
+function restoreConditions() {
+    const params = new URL(window.location.href).searchParams;
+    restoring = true;
+    const requestedYear = params.get('year');
+    year.value = requestedYear && years.includes(requestedYear) ? requestedYear : String(currentYear - 1);
+    const requestedReport = params.get('report');
+    report.value = requestedReport && ['11011', '11012', '11013', '11014'].includes(requestedReport) ? requestedReport : '11011';
+    const requestedScope = params.get('scope');
+    scope.value = requestedScope === 'OFS' ? 'OFS' : 'CFS';
+    restoring = false;
+}
+function saveConditions() {
+    if (restoring || !props.selectedCompany) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('year', year.value);
+    url.searchParams.set('report', report.value);
+    url.searchParams.set('scope', scope.value);
+    history.replaceState({}, '', url);
+}
+restoreConditions();
+onMounted(() => window.addEventListener('popstate', restoreConditions));
+onBeforeUnmount(() => { window.removeEventListener('popstate', restoreConditions); profileSequence++; financeSequence++; profileAbort?.abort(); financeAbort?.abort(); });
+
+function apiUrl(path: string): URL {
+    const base = document.querySelector<HTMLMetaElement>('meta[name="app-base-url"]')?.content;
+    if (!base) throw new Error('Missing base URL');
+    return new URL(path, base);
+}
+async function get<T>(url: URL, signal: AbortSignal): Promise<T> {
+    const response = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new Error('Request failed');
+    return await response.json() as T;
+}
+watch([() => props.selectedCompany?.corp_code, profileAttempt], async ([code]) => {
+    const sequence = ++profileSequence;
+    profileAbort?.abort(); profile.value = null; detailCompany.value = null; profileError.value = '';
+    if (!code) { profileLoading.value = false; return; }
+    profileAbort = new AbortController(); profileLoading.value = true;
+    try {
+        const result = await get<Result<Profile> & { company: Company }>(apiUrl(`api/companies/${encodeURIComponent(code)}`), profileAbort.signal);
+        if (sequence === profileSequence) { profile.value = result; detailCompany.value = result.company; }
+    } catch {
+        if (sequence === profileSequence) profileError.value = '기업 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    } finally { if (sequence === profileSequence) profileLoading.value = false; }
+}, { immediate: true });
+watch([() => props.selectedCompany?.corp_code, year, report, scope, financeAttempt], async ([code]) => {
+    const sequence = ++financeSequence;
+    financeAbort?.abort(); financials.value = null; financeError.value = ''; currentTab.value = 'BS';
+    if (!code) { financeLoading.value = false; return; }
+    saveConditions();
+    financeAbort = new AbortController(); financeLoading.value = true;
+    try {
+        const url = apiUrl(`api/companies/${encodeURIComponent(code)}/financial-statements`);
+        url.searchParams.set('year', year.value); url.searchParams.set('report', report.value); url.searchParams.set('scope', scope.value);
+        const result = await get<Result<Row[]>>(url, financeAbort.signal);
+        if (sequence === financeSequence) {
+            financials.value = result;
+            currentTab.value = tabs.find(tab => result.data?.some(row => row.sj_div === tab.id))?.id ?? 'BS';
+        }
+    } catch {
+        if (sequence === financeSequence) financeError.value = '재무제표를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    } finally { if (sequence === financeSequence) financeLoading.value = false; }
+}, { immediate: true });
+
+const rows = computed(() => financials.value?.data ?? []);
+const visibleRows = computed(() => rows.value.filter(row => row.sj_div === currentTab.value));
+const quarterly = computed(() => report.value !== '11011');
+const showCumulative = computed(() => quarterly.value && ['IS', 'CIS'].includes(currentTab.value));
+function formatAmount(value: string | null | undefined): string {
+    if (!value) return '—';
+    const normalized = value.replaceAll(',', '');
+    if (!/^-?\d+(\.\d+)?$/.test(normalized)) return value;
+    const [integer, decimal] = normalized.split('.');
+    return (integer ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (decimal !== undefined ? `.${decimal}` : '');
+}
+const metrics = computed(() => {
+    const revenue = selectMetric(rows.value, 'revenue', quarterly.value);
+    const operating = selectMetric(rows.value, 'operating', quarterly.value);
+    const profit = selectMetric(rows.value, 'profit', quarterly.value);
+    return [
+        { label: '매출액', icon: 'chart' as const, value: metricAmount(revenue, quarterly.value) },
+        { label: '영업이익', icon: 'layers' as const, value: metricAmount(operating, quarterly.value) },
+        { label: '당기순이익', icon: 'compare' as const, value: metricAmount(profit, quarterly.value) },
+        { label: '영업이익률', icon: 'dashboard' as const, value: operatingMargin(revenue, operating, quarterly.value) },
+    ];
+});
+const name = computed(() => profile.value?.data?.corp_name ?? detailCompany.value?.corp_name ?? props.selectedCompany?.corp_name ?? '기업을 선택해 주세요');
+function timestamp(meta: Meta): string { return new Date(meta.fetched_at).toLocaleString('ko-KR'); }
+function establishmentDate(value: string | null): string { return value && /^\d{8}$/.test(value) ? `${value.slice(0, 4)}.${value.slice(4, 6)}.${value.slice(6, 8)}` : '—'; }
+function website(url: string | null | undefined): string | null {
+    if (!url) return null;
+    try { const parsed = new URL(url); return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : null; } catch { return null; }
+}
 </script>
+
 <template>
-    <div class="dashboard"><div class="page-heading"><div><div class="eyebrow"><span></span> OVERVIEW</div><h1>대시보드</h1><p>기업의 재무 흐름을 한눈에 살펴보세요.</p></div><span class="heading-badge"><span></span> 서비스 준비 중</span></div>
-        <section class="welcome-panel" aria-labelledby="welcome-title"><div class="welcome-copy"><span class="welcome-tag">FINANCE INSIGHT</span><h2 id="welcome-title">더 나은 판단을 위한<br>첫 번째 인사이트</h2><p>관심 있는 기업을 찾고, 재무정보와 공시를<br class="desktop-break"> 한곳에서 확인해 보세요.</p><span class="welcome-hint" role="status"><AppIcon name="info" :size="16" /> <template v-if="selectedCompany">선택한 기업: {{ selectedCompany.corp_name }} ({{ selectedCompany.stock_code }})</template><template v-else>기업명 또는 종목코드로 검색해 보세요</template></span></div><div class="welcome-visual" aria-hidden="true"><div class="visual-top"><span class="visual-icon"><AppIcon name="chart" :size="22" /></span><span>FINANCIAL OVERVIEW</span></div><div class="visual-line long"></div><div class="visual-line short"></div><div class="visual-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div class="visual-bottom"><span>INSIGHT</span><span>01 / 03</span></div></div></section>
-        <div class="section-heading"><div><h2>주요 재무지표</h2><p>선택한 기업의 핵심 지표를 확인할 수 있습니다.</p></div><span class="section-meta">{{ selectedCompany ? selectedCompany.corp_name + ' · ' + selectedCompany.stock_code : '기업 미선택' }}</span></div><section class="metrics-grid" aria-label="주요 재무지표"><MetricCard v-for="metric in metrics" :key="metric.label" v-bind="metric" /></section>
-        <div class="content-grid"><section class="panel chart-panel" aria-labelledby="chart-title"><div class="panel-heading"><div><h2 id="chart-title">재무 추이</h2><p>기업의 재무 변화를 살펴보세요.</p></div><span class="subtle-badge">준비 중</span></div><div class="chart-empty"><div class="chart-grid" aria-hidden="true"><span></span><span></span><span></span><span></span></div><div class="empty-content"><span class="empty-icon"><AppIcon name="chart" :size="23" /></span><strong>표시할 재무 데이터가 없습니다</strong><p>재무 추이 기능을 준비하고 있습니다.</p></div></div></section><section class="panel disclosure-panel" aria-labelledby="disclosure-title"><div class="panel-heading"><div><h2 id="disclosure-title">최근 공시</h2><p>기업의 새로운 소식을 확인하세요.</p></div><span class="subtle-badge">준비 중</span></div><div class="disclosure-empty"><span class="empty-icon"><AppIcon name="document" :size="23" /></span><strong>아직 표시할 공시가 없습니다</strong><p>공시 정보 서비스를 준비하고 있습니다.</p></div><div class="panel-foot"><span>전자공시</span><span>서비스 준비 중 <AppIcon name="arrow" :size="15" /></span></div></section></div><div class="data-note"><AppIcon name="info" :size="16" /> <span>현재는 서비스 준비 단계로, 실제 재무 및 공시 데이터가 제공되지 않습니다.</span></div>
+    <div class="dashboard">
+        <div class="page-heading"><div><div class="eyebrow"><span></span> OVERVIEW</div><h1>대시보드</h1><p>기업의 재무 흐름을 한눈에 살펴보세요.</p></div><span class="heading-badge">Open DART 제공</span></div>
+        <section class="welcome-panel detail-welcome" aria-labelledby="company-title">
+            <div class="welcome-copy"><span class="welcome-tag">FINANCE INSIGHT</span><h2 id="company-title">{{ name }}</h2><p v-if="selectedCompany">{{ detailCompany?.stock_code || selectedCompany.stock_code || selectedCompany.corp_code }}</p><p v-else>상단에서 기업명 또는 종목코드를 검색해 주세요.</p>
+                <p v-if="profileLoading" class="welcome-hint" role="status">기업 정보를 불러오는 중입니다.</p><p v-else-if="profileError" class="welcome-hint" role="alert">{{ profileError }} <button type="button" class="retry-light" @click="profileAttempt++">다시 시도</button></p><p v-else-if="selectedCompany && profile && !profile.data" class="welcome-hint" role="status">기업개황 자료가 없습니다.</p>
+                <p v-if="profile?.meta" class="welcome-hint">{{ profile.meta.stale ? '이전 저장 자료 · ' : '' }}조회 {{ timestamp(profile.meta) }}</p>
+            </div>
+            <dl v-if="profile?.data" class="company-facts"><div><dt>대표자</dt><dd>{{ profile.data.ceo_nm || '—' }}</dd></div><div><dt>업종코드</dt><dd>{{ profile.data.induty_code || '—' }}</dd></div><div><dt>설립일</dt><dd>{{ establishmentDate(profile.data.est_dt) }}</dd></div><div><dt>결산월</dt><dd>{{ profile.data.acc_mt ? profile.data.acc_mt + '월' : '—' }}</dd></div><div><dt>주소</dt><dd>{{ profile.data.adres || '—' }}</dd></div><div v-if="website(profile.data.hm_url)"><dt>홈페이지</dt><dd><a :href="website(profile.data.hm_url) ?? undefined" target="_blank" rel="noopener noreferrer">방문하기 ↗</a></dd></div></dl>
+        </section>
+        <template v-if="selectedCompany">
+            <section class="financial-controls panel" aria-labelledby="financial-title"><div class="panel-heading"><div><h2 id="financial-title">재무제표 조회</h2><p>공시 보고서 기준으로 조회합니다.</p></div></div><div class="control-grid"><label>사업연도<select v-model="year"><option v-for="item in years" :key="item" :value="item">{{ item }}년</option></select></label><label>보고서<select v-model="report"><option value="11011">사업보고서</option><option value="11013">1분기보고서</option><option value="11012">반기보고서</option><option value="11014">3분기보고서</option></select></label><label>재무제표<select v-model="scope"><option value="CFS">연결재무제표</option><option value="OFS">별도재무제표</option></select></label></div></section>
+            <div class="section-heading"><div><h2>주요 재무지표</h2><p>명확히 식별되는 계정만 표시합니다. {{ quarterly ? '분·반기 손익은 누적 기준입니다.' : '' }}</p></div><span class="section-meta">{{ scope === 'CFS' ? '연결' : '별도' }} · {{ year }}년</span></div>
+            <section class="metrics-grid" aria-label="주요 재무지표"><MetricCard v-for="item in metrics" :key="item.label" v-bind="item" :description="item.label === '영업이익률' ? '영업이익 ÷ 매출액' : '공시 원문 통화 기준'" /></section>
+            <section class="panel statements-panel" aria-labelledby="statements-title"><div class="panel-heading"><div><h2 id="statements-title">전체 재무제표</h2><p v-if="financials?.meta">조회 {{ timestamp(financials.meta) }}<strong v-if="financials.meta.stale" class="stale-label"> · 이전 저장 자료</strong></p><p v-else>선택한 보고서의 공시 계정입니다.</p></div></div>
+                <p v-if="financeLoading" class="financial-message" role="status">재무제표를 불러오는 중입니다.</p><p v-else-if="financeError" class="financial-message" role="alert">{{ financeError }} <button type="button" class="retry-button" @click="financeAttempt++">다시 시도</button></p><div v-else-if="financials && !rows.length" class="financial-message" role="status">해당 조건의 재무제표가 없습니다.<span v-if="scope === 'CFS'"> 별도재무제표를 선택해 확인해 보세요.</span></div>
+                <template v-else-if="rows.length"><div class="statement-tabs" aria-label="재무제표 종류"><button v-for="tab in tabs" :key="tab.id" type="button" :class="{ active: currentTab === tab.id }" :aria-pressed="currentTab === tab.id" @click="currentTab = tab.id">{{ tab.label }}</button></div><div class="statement-scroll" tabindex="0" aria-label="재무제표 표 가로 스크롤"><table><caption>{{ tabs.find(tab => tab.id === currentTab)?.label }} · {{ year }}년 · {{ scope === 'CFS' ? '연결' : '별도' }}</caption><thead><tr><th scope="col">계정과목</th><th scope="col">통화</th><th scope="col">당기{{ showCumulative ? ' 3개월' : '' }}</th><th v-if="showCumulative" scope="col">당기 누적</th><th scope="col">전기{{ showCumulative ? ' 3개월' : '' }}</th><th v-if="showCumulative" scope="col">전기 누적</th></tr></thead><tbody><tr v-for="(row, index) in visibleRows" :key="index"><th scope="row">{{ row.account_nm }}<small v-if="row.account_detail">{{ row.account_detail }}</small></th><td>{{ row.currency || '—' }}</td><td>{{ formatAmount(row.thstrm_amount) }}</td><td v-if="showCumulative">{{ formatAmount(row.thstrm_add_amount) }}</td><td>{{ formatAmount(showCumulative ? row.frmtrm_q_amount : row.frmtrm_amount) }}</td><td v-if="showCumulative">{{ formatAmount(row.frmtrm_add_amount) }}</td></tr><tr v-if="!visibleRows.length"><td :colspan="showCumulative ? 6 : 4">이 재무제표에 표시할 계정이 없습니다.</td></tr></tbody></table></div></template>
+            </section><p class="data-note">출처: 금융감독원 Open DART · 원문 공시 기준이며 투자 판단은 이용자의 책임입니다.</p>
+        </template>
     </div>
 </template>
