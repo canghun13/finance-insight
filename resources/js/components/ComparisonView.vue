@@ -1,0 +1,117 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import type { Company } from '../company';
+import type { MetricRow } from '../financialMetrics';
+import type { TrendPoint, TrendYear } from '../financialTrends';
+import { addCompany, annualPoint, canCompare, colors, comparisonPoints, createSequentialLoader, hasValues, metricKeys, metricLabels, removeCompany, type LoadState, type MetricKey } from '../comparison';
+import CompanySearch from './CompanySearch.vue';
+import FinancialChart from './FinancialChart.vue';
+
+const currentYear = new Date().getFullYear();
+const years = Array.from({ length: currentYear - 2014 }, (_, i) => String(currentYear - i));
+const initialParams = new URL(window.location.href).searchParams;
+const initialYear = initialParams.get('year');
+const year = ref(initialYear && years.includes(initialYear) ? initialYear : String(currentYear - 1));
+const scope = ref(initialParams.get('scope') === 'OFS' ? 'OFS' : 'CFS');
+const selected = ref<Company[]>([]), selectionNotice = ref('');
+const basic = ref<Record<string, LoadState<TrendPoint>>>({});
+const trends = ref<Record<string, LoadState<TrendPoint[]>>>({});
+const basicStarted = ref(false), trendsStarted = ref(false);
+const basicLoader = createSequentialLoader<TrendPoint>((code, state) => { basic.value = { ...basic.value, [code]: state }; });
+const trendLoader = createSequentialLoader<TrendPoint[]>((code, state) => { trends.value = { ...trends.value, [code]: state }; });
+const busy = computed(() => [...Object.values(basic.value), ...Object.values(trends.value)].some(item => item.status === 'pending' || item.status === 'loading'));
+function reset() {
+    basicLoader.cancel(); trendLoader.cancel(); basic.value = {}; trends.value = {}; basicStarted.value = false; trendsStarted.value = false;
+}
+watch([selected, year, scope], reset, { flush: 'sync' });
+onBeforeUnmount(reset);
+function add(company: Company) {
+    const next = addCompany(selected.value, company);
+    if (next === selected.value) { selectionNotice.value = selected.value.some(c => c.corp_code === company.corp_code) ? '이미 선택한 기업입니다.' : '최대 3개 기업까지 선택할 수 있습니다.'; return; }
+    selectionNotice.value = ''; selected.value = next;
+}
+function remove(code: string) { selectionNotice.value = ''; selected.value = removeCompany(selected.value, code); }
+function urlFor(company: Company, path: string): URL {
+    const base = document.querySelector<HTMLMetaElement>('meta[name="app-base-url"]')?.content;
+    if (!base) throw new Error('Missing app base URL');
+    return new URL(`api/companies/${encodeURIComponent(company.corp_code)}/${path}`, base);
+}
+async function get<T>(url: URL, signal: AbortSignal): Promise<T> {
+    const response = await fetch(url, { signal, headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new Error('Request failed');
+    return await response.json() as T;
+}
+type Meta = { fetched_at: string; stale: boolean };
+function compare() {
+    if (!canCompare(selected.value) || busy.value) return;
+    basic.value = {}; basicStarted.value = true;
+    const selectedYear = year.value, selectedScope = scope.value;
+    void basicLoader.run([...selected.value], async (company, signal) => {
+        const url = urlFor(company, 'financial-statements');
+        url.searchParams.set('year', selectedYear); url.searchParams.set('report', '11011'); url.searchParams.set('scope', selectedScope);
+        const result = await get<{ data: MetricRow[] | null; meta: Meta }>(url, signal);
+        const point = annualPoint(Number(selectedYear), result.data, result.meta);
+        return { data: point, empty: !hasValues(point), stale: result.meta.stale };
+    });
+}
+function compareTrends() {
+    if (!canCompare(selected.value) || busy.value) return;
+    trends.value = {}; trendsStarted.value = true;
+    const selectedScope = scope.value;
+    void trendLoader.run([...selected.value], async (company, signal) => {
+        const url = urlFor(company, 'financial-trends'); url.searchParams.set('scope', selectedScope);
+        const result = await get<{ data: TrendYear[] }>(url, signal);
+        const points = comparisonPoints(result.data);
+        return { data: points, empty: !points.some(hasValues), stale: result.data.some(item => item.meta.stale) };
+    });
+}
+function status<T>(item: LoadState<T> | undefined): string {
+    if (!item) return '조회 전';
+    return ({ pending: '대기 중', loading: '조회 중', success: '조회 완료', empty: '표시할 자료 없음', error: '조회 실패' })[item.status] + (item.stale ? ' · 이전 저장 자료' : '');
+}
+function progress<T>(states: Record<string, LoadState<T>>): string {
+    const done = Object.values(states).filter(item => ['success', 'empty', 'error'].includes(item.status)).length;
+    const active = selected.value.find(c => states[c.corp_code]?.status === 'loading');
+    return `${done} / ${selected.value.length}개 기업 완료${active ? ` · ${active.corp_name} 조회 중` : ''}`;
+}
+const trendYears = computed(() => [...new Set(Object.values(trends.value).flatMap(state => state.data?.map(point => point.year) ?? []))].sort((a, b) => a - b));
+const basicHasData = computed(() => Object.values(basic.value).some(state => state.status === 'success'));
+const trendsHaveData = computed(() => Object.values(trends.value).some(state => state.status === 'success'));
+const currencyOmitted = computed(() => [...Object.values(basic.value).flatMap(s => s.data ? [s.data] : []), ...Object.values(trends.value).flatMap(s => s.data ?? [])].some(point => point.omittedCurrency));
+function textValue(point: TrendPoint | undefined, key: MetricKey): string { return point ? point[`${key}Text`] : '—'; }
+function basicSeries(key: MetricKey) {
+    return selected.value.map((company, index) => ({ label: company.corp_name, color: colors[index]!, values: [basic.value[company.corp_code]?.data?.[key] ?? null], exact: [textValue(basic.value[company.corp_code]?.data, key)] }));
+}
+function trendPoint(company: Company, target: number): TrendPoint | undefined { return trends.value[company.corp_code]?.data?.find(point => point.year === target); }
+function trendSeries(key: MetricKey) {
+    return selected.value.map((company, index) => ({ label: company.corp_name, color: colors[index]!, values: trendYears.value.map(y => trendPoint(company, y)?.[key] ?? null), exact: trendYears.value.map(y => textValue(trendPoint(company, y), key)) }));
+}
+</script>
+
+<template>
+    <div class="comparison-view">
+        <div class="page-heading"><div><div class="eyebrow"><span></span> COMPARISON</div><h1>기업 비교</h1><p>같은 기준의 재무 실적과 흐름을 나란히 살펴보세요.</p></div><span class="heading-badge">Open DART 제공</span></div>
+        <section class="panel compare-setup" aria-labelledby="compare-setup-title">
+            <div class="panel-heading"><div><h2 id="compare-setup-title">비교 대상과 기준</h2><p>기업을 2~3개 선택하고 사업보고서 기준으로 비교합니다.</p></div><span class="subtle-badge">{{ selected.length }} / 3</span></div>
+            <div class="compare-search"><label for="compare-company-search">기업 추가</label><CompanySearch id="compare-company" @select="add" /><p role="status">{{ selectionNotice || '기업명 또는 종목코드로 검색해 추가하세요.' }}</p></div>
+            <ul class="compare-selected" aria-label="선택한 기업"><li v-for="(company, index) in selected" :key="company.corp_code"><span class="company-dot" :style="{ background: colors[index] }"></span><span><strong>{{ company.corp_name }}</strong><small>{{ company.stock_code || company.corp_code }}</small></span><button type="button" :aria-label="`${company.corp_name} 제거`" @click="remove(company.corp_code)">×</button></li><li v-if="!selected.length" class="compare-placeholder">비교할 기업을 선택해 주세요.</li></ul>
+            <div class="compare-controls"><label>사업연도<select v-model="year"><option v-for="item in years" :key="item" :value="item">{{ item }}년</option></select></label><label>재무제표<select v-model="scope"><option value="CFS">연결재무제표</option><option value="OFS">별도재무제표</option></select></label><button class="compare-button" type="button" :disabled="!canCompare(selected) || busy" @click="compare">비교하기</button></div>
+            <p class="compare-hint">조건이나 기업을 변경하면 기존 결과가 지워집니다. 연결 자료가 없어도 별도 자료로 자동 전환하지 않습니다.</p>
+        </section>
+        <section class="panel compare-section" aria-labelledby="comparison-title"><div class="panel-heading"><div><h2 id="comparison-title">주요 재무지표 비교</h2><p>{{ year }}년 · 사업보고서 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div></div>
+            <p v-if="!basicStarted" class="compare-empty">기업과 기준을 선택한 후 비교하기를 눌러주세요.</p>
+            <template v-else><p class="compare-progress" role="status">{{ progress(basic) }}</p><ul class="compare-status"><li v-for="(company, index) in selected" :key="company.corp_code"><span class="company-dot" :style="{ background: colors[index] }"></span>{{ company.corp_name }} <strong>{{ status(basic[company.corp_code]) }}</strong></li></ul>
+                <div v-if="basicHasData" class="comparison-charts"><FinancialChart v-for="key in metricKeys" :key="key" :title="metricLabels[key]" :unit="key === 'margin' ? '%' : '억원 · 그래프 근삿값'" kind="bar" :labels="[`${year}년`]" :series="basicSeries(key)" /></div>
+                <div v-if="basicHasData" class="statement-scroll" tabindex="0" aria-label="기업별 재무지표 표 가로 스크롤"><table><caption>기업별 원문 금액 · —는 표시할 값 없음</caption><thead><tr><th scope="col">기업</th><th v-for="key in metricKeys" :key="key" scope="col">{{ metricLabels[key] }}</th></tr></thead><tbody><tr v-for="company in selected" :key="company.corp_code"><th scope="row">{{ company.corp_name }}</th><td v-for="key in metricKeys" :key="key">{{ textValue(basic[company.corp_code]?.data, key) }}</td></tr></tbody></table></div>
+            </template>
+        </section>
+        <section class="panel compare-section" aria-labelledby="trend-comparison-title"><div class="panel-heading"><div><h2 id="trend-comparison-title">최근 5년 재무 추이 비교</h2><p>최근 완료된 5개 사업연도 · 사업보고서 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div><button class="compare-button secondary" type="button" :disabled="!canCompare(selected) || busy" @click="compareTrends">추이 조회</button></div>
+            <p v-if="!trendsStarted" class="compare-empty">추이 조회를 누르면 기업별 연간 자료를 순서대로 불러옵니다.</p>
+            <template v-else><p class="compare-progress" role="status">{{ progress(trends) }}</p><ul class="compare-status"><li v-for="(company, index) in selected" :key="company.corp_code"><span class="company-dot" :style="{ background: colors[index] }"></span>{{ company.corp_name }} <strong>{{ status(trends[company.corp_code]) }}</strong></li></ul>
+                <div v-if="trendsHaveData" class="comparison-charts"><FinancialChart v-for="key in metricKeys" :key="key" :title="metricLabels[key]" :unit="key === 'margin' ? '%' : '억원 · 그래프 근삿값'" kind="line" :labels="trendYears.map(y => `${y}년`)" :series="trendSeries(key)" /></div>
+                <div v-if="trendsHaveData" class="statement-scroll" tabindex="0" aria-label="기업별 연간 재무 추이 표 가로 스크롤"><table><caption>기업별 연간 원문 금액 · —는 표시할 값 없음</caption><thead><tr><th scope="col">기업 · 사업연도</th><th v-for="key in metricKeys" :key="key" scope="col">{{ metricLabels[key] }}</th></tr></thead><tbody><template v-for="company in selected" :key="company.corp_code"><tr v-for="y in trendYears" :key="y"><th scope="row">{{ company.corp_name }} · {{ y }}년</th><td v-for="key in metricKeys" :key="key">{{ textValue(trendPoint(company, y), key) }}</td></tr></template></tbody></table></div>
+            </template>
+        </section>
+        <p v-if="currencyOmitted" class="compare-hint">원화가 아니거나 통화를 확인할 수 없는 금액과 해당 영업이익률은 제외했습니다.</p><p class="data-note">출처: 금융감독원 Open DART · 원문 공시 기준이며 투자 판단은 이용자의 책임입니다.</p>
+    </div>
+</template>
