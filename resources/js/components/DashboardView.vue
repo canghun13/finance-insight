@@ -5,12 +5,14 @@ import { metricAmount, operatingMargin, selectMetric } from '../financialMetrics
 import { buildTrendPoints, type TrendYear } from '../financialTrends';
 import MetricCard from './MetricCard.vue';
 import FinancialChart from './FinancialChart.vue';
+import RecentDisclosures from './RecentDisclosures.vue';
 
 type Meta = { fetched_at: string; stale: boolean };
 type Profile = { corp_name: string; corp_name_eng: string | null; ceo_nm: string | null; corp_cls: string | null; adres: string | null; hm_url: string | null; induty_code: string | null; est_dt: string | null; acc_mt: string | null };
 type Row = { rcept_no: string | null; sj_div: string; account_id: string | null; account_nm: string; account_detail: string | null; thstrm_nm: string | null; thstrm_amount: string | null; thstrm_add_amount: string | null; frmtrm_nm: string | null; frmtrm_amount: string | null; frmtrm_q_nm: string | null; frmtrm_q_amount: string | null; frmtrm_add_amount: string | null; bfefrmtrm_nm: string | null; bfefrmtrm_amount: string | null; ord: string | null; currency: string | null };
 type Result<T> = { data: T | null; meta: Meta };
 const props = defineProps<{ selectedCompany: Company | null }>();
+defineEmits<{ disclosures: [] }>();
 const currentYear = new Date().getFullYear();
 const year = ref(String(currentYear - 1));
 const report = ref('11011');
@@ -175,5 +177,6 @@ function website(url: string | null | undefined): string | null {
                 <template v-else-if="rows.length"><div class="statement-tabs" aria-label="재무제표 종류"><button v-for="tab in tabs" :key="tab.id" type="button" :class="{ active: currentTab === tab.id }" :aria-pressed="currentTab === tab.id" @click="currentTab = tab.id">{{ tab.label }}</button></div><div class="statement-scroll" tabindex="0" aria-label="재무제표 표 가로 스크롤"><table><caption>{{ tabs.find(tab => tab.id === currentTab)?.label }} · {{ year }}년 · {{ scope === 'CFS' ? '연결' : '별도' }}</caption><thead><tr><th scope="col">계정과목</th><th scope="col">통화</th><th scope="col">당기{{ showCumulative ? ' 3개월' : '' }}</th><th v-if="showCumulative" scope="col">당기 누적</th><th scope="col">전기{{ showCumulative ? ' 3개월' : '' }}</th><th v-if="showCumulative" scope="col">전기 누적</th></tr></thead><tbody><tr v-for="(row, index) in visibleRows" :key="index"><th scope="row">{{ row.account_nm }}<small v-if="row.account_detail">{{ row.account_detail }}</small></th><td>{{ row.currency || '—' }}</td><td>{{ formatAmount(row.thstrm_amount) }}</td><td v-if="showCumulative">{{ formatAmount(row.thstrm_add_amount) }}</td><td>{{ formatAmount(showCumulative ? row.frmtrm_q_amount : row.frmtrm_amount) }}</td><td v-if="showCumulative">{{ formatAmount(row.frmtrm_add_amount) }}</td></tr><tr v-if="!visibleRows.length"><td :colspan="showCumulative ? 6 : 4">이 재무제표에 표시할 계정이 없습니다.</td></tr></tbody></table></div></template>
             </section><p class="data-note">출처: 금융감독원 Open DART · 원문 공시 기준이며 투자 판단은 이용자의 책임입니다.</p>
         </template>
+        <RecentDisclosures :corp-code="selectedCompany?.corp_code" @more="$emit('disclosures')" />
     </div>
 </template>

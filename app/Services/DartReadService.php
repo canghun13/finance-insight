@@ -26,9 +26,16 @@ class DartReadService
         return $this->cached('statements:'.implode(':', $params), fn () => $this->request('fnlttSinglAcntAll.json', $params, true));
     }
 
-    private function cached(string $suffix, callable $fetch): array
+    public function disclosures(array $params): array
     {
-        $key = self::PREFIX.$suffix;
+        return $this->cached('query:'.hash('sha256', json_encode($params, JSON_THROW_ON_ERROR)),
+            fn () => $this->request('list.json', $params, 'disclosures'),
+            'dart-disclosures:v1:', 300, 60, 3600, 60);
+    }
+
+    private function cached(string $suffix, callable $fetch, string $prefix = self::PREFIX, int $freshSeconds = 86400, int $emptySeconds = 3600, int $retention = self::RETENTION, int $maxEntries = self::MAX_ENTRIES): array
+    {
+        $key = $prefix.$suffix;
         $entry = Cache::get($key);
         if ($this->fresh($entry)) {
             return $this->result($entry, false);
@@ -50,8 +57,8 @@ class DartReadService
                 throw $exception;
             }
             $now = now()->timestamp;
-            $new = ['data' => $data, 'fetched_at' => $now, 'fresh_until' => $now + ($data === null ? 3600 : 86400), 'expires_at' => $now + ($data === null ? 3600 : self::RETENTION)];
-            $this->store($key, $new);
+            $new = ['data' => $data, 'fetched_at' => $now, 'fresh_until' => $now + ($data === null ? $emptySeconds : $freshSeconds), 'expires_at' => $now + ($data === null ? $emptySeconds : $retention)];
+            $this->store($key, $new, $prefix, $maxEntries);
 
             return $this->result($new, false);
         } finally {
@@ -74,13 +81,13 @@ class DartReadService
         return ['data' => $entry['data'], 'meta' => ['fetched_at' => gmdate('Y-m-d\TH:i:s\Z', $entry['fetched_at']), 'stale' => $stale]];
     }
 
-    private function store(string $key, array $entry): void
+    private function store(string $key, array $entry, string $prefix, int $maxEntries): void
     {
         if (strlen(serialize($entry)) > self::MAX_BYTES) return;
-        $lock = Cache::lock(self::PREFIX.'index-lock', 30);
+        $lock = Cache::lock($prefix.'index-lock', 30);
         if (! $lock->get()) return;
         try {
-            $indexKey = self::PREFIX.'index';
+            $indexKey = $prefix.'index';
             $index = Cache::get($indexKey, []);
             if (! is_array($index)) $index = [];
             foreach ($index as $oldKey => $expiry) {
@@ -89,7 +96,7 @@ class DartReadService
                     unset($index[$oldKey]);
                 }
             }
-            $admitted = isset($index[$key]) || count($index) < self::MAX_ENTRIES;
+            $admitted = isset($index[$key]) || count($index) < $maxEntries;
             if ($admitted) $index[$key] = $entry['expires_at'];
             // Record ownership first so interruption cannot leave untracked entries.
             Cache::forever($indexKey, $index);
@@ -99,7 +106,7 @@ class DartReadService
         }
     }
 
-    private function request(string $endpoint, array $params, bool $statements): ?array
+    private function request(string $endpoint, array $params, bool|string $statements): ?array
     {
         $key = config('services.dart.key');
         if (! is_string($key) || trim($key) === '') throw new DartReadException('configuration');
@@ -138,7 +145,25 @@ class DartReadService
             };
             throw new DartReadException($reason, in_array($json['status'], ['100', '101'], true) ? 502 : 503);
         }
-        if ($statements) {
+        if ($statements === 'disclosures') {
+            foreach (['page_no', 'page_count', 'total_count', 'total_page'] as $field) {
+                if (! isset($json[$field]) || ! is_scalar($json[$field]) || ! ctype_digit((string) $json[$field]) || strlen((string) $json[$field]) > 9) throw new DartReadException('invalid_response', 502);
+            }
+            if (! isset($json['list']) || ! is_array($json['list']) || ! array_is_list($json['list']) || count($json['list']) > 20) throw new DartReadException('invalid_response', 502);
+            $rows = [];
+            foreach ($json['list'] as $row) {
+                if (! is_array($row) || ! isset($row['rcept_no'], $row['report_nm'], $row['corp_name'], $row['rcept_dt']) || ! is_string($row['rcept_no']) || ! preg_match('/\A[0-9]{14}\z/', $row['rcept_no']) || ! is_string($row['report_nm']) || ! is_string($row['corp_name']) || ! is_string($row['rcept_dt']) || ! preg_match('/\A[0-9]{8}\z/', $row['rcept_dt'])) throw new DartReadException('invalid_response', 502);
+                $item = [];
+                foreach (['corp_cls', 'corp_name', 'corp_code', 'stock_code', 'report_nm', 'rcept_no', 'flr_nm', 'rcept_dt'] as $field) {
+                    $value = $row[$field] ?? null;
+                    if ($value !== null && ! is_string($value)) throw new DartReadException('invalid_response', 502);
+                    $item[$field] = $value === '' ? null : $value;
+                }
+                $rows[] = $item;
+            }
+            return ['items' => $rows, 'pagination' => array_map('intval', array_intersect_key($json, array_flip(['page_no', 'page_count', 'total_count', 'total_page'])))];
+        }
+        if ($statements === true) {
             if (! isset($json['list']) || ! is_array($json['list']) || ! array_is_list($json['list'])) throw new DartReadException('invalid_response', 502);
             $fields = ['rcept_no', 'sj_div', 'sj_nm', 'account_id', 'account_nm', 'account_detail', 'thstrm_nm', 'thstrm_amount', 'thstrm_add_amount', 'frmtrm_nm', 'frmtrm_amount', 'frmtrm_q_nm', 'frmtrm_q_amount', 'frmtrm_add_amount', 'bfefrmtrm_nm', 'bfefrmtrm_amount', 'ord', 'currency'];
             $rows = [];

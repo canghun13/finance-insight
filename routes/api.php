@@ -2,9 +2,11 @@
 
 use App\Http\Controllers\CompanySearchController;
 use App\Http\Controllers\CompanyDetailController;
+use App\Http\Controllers\DisclosureController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/companies/search', CompanySearchController::class)->middleware('throttle:60,1');
+Route::get('/disclosures', DisclosureController::class)->middleware('throttle:30,1');
 Route::get('/companies/{corp_code}', [CompanyDetailController::class, 'show'])->middleware('throttle:30,1');
 Route::get('/companies/{corp_code}/financial-statements', [CompanyDetailController::class, 'statements'])->middleware('throttle:30,1');
 Route::get('/companies/{corp_code}/financial-trends', [CompanyDetailController::class, 'trends'])->middleware('throttle:30,1');
