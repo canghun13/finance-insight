@@ -2,7 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Company } from '../company';
 import { metricAmount, operatingMargin, selectMetric } from '../financialMetrics';
+import { buildTrendPoints, type TrendYear } from '../financialTrends';
 import MetricCard from './MetricCard.vue';
+import FinancialChart from './FinancialChart.vue';
 
 type Meta = { fetched_at: string; stale: boolean };
 type Profile = { corp_name: string; corp_name_eng: string | null; ceo_nm: string | null; corp_cls: string | null; adres: string | null; hm_url: string | null; induty_code: string | null; est_dt: string | null; acc_mt: string | null };
@@ -19,9 +21,11 @@ const financials = ref<Result<Row[]> | null>(null);
 const profileLoading = ref(false), financeLoading = ref(false);
 const profileError = ref(''), financeError = ref('');
 const profileAttempt = ref(0), financeAttempt = ref(0);
+const trendAttempt = ref(0), trends = ref<TrendYear[] | null>(null), trendLoading = ref(false), trendError = ref('');
 const currentTab = ref('BS');
 let profileAbort: AbortController | undefined, financeAbort: AbortController | undefined;
 let profileSequence = 0, financeSequence = 0;
+let trendAbort: AbortController | undefined, trendSequence = 0;
 let restoring = false;
 const tabs = [{ id: 'BS', label: '재무상태표' }, { id: 'IS', label: '손익계산서' }, { id: 'CIS', label: '포괄손익계산서' }, { id: 'CF', label: '현금흐름표' }, { id: 'SCE', label: '자본변동표' }];
 const years = Array.from({ length: currentYear - 2014 }, (_, i) => String(currentYear - i));
@@ -47,7 +51,7 @@ function saveConditions() {
 }
 restoreConditions();
 onMounted(() => window.addEventListener('popstate', restoreConditions));
-onBeforeUnmount(() => { window.removeEventListener('popstate', restoreConditions); profileSequence++; financeSequence++; profileAbort?.abort(); financeAbort?.abort(); });
+onBeforeUnmount(() => { window.removeEventListener('popstate', restoreConditions); profileSequence++; financeSequence++; trendSequence++; profileAbort?.abort(); financeAbort?.abort(); trendAbort?.abort(); });
 
 function apiUrl(path: string): URL {
     const base = document.querySelector<HTMLMetaElement>('meta[name="app-base-url"]')?.content;
@@ -71,6 +75,28 @@ watch([() => props.selectedCompany?.corp_code, profileAttempt], async ([code]) =
         if (sequence === profileSequence) profileError.value = '기업 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
     } finally { if (sequence === profileSequence) profileLoading.value = false; }
 }, { immediate: true });
+
+watch([() => props.selectedCompany?.corp_code, scope, trendAttempt], async ([code]) => {
+    const sequence = ++trendSequence;
+    trendAbort?.abort(); trends.value = null; trendError.value = '';
+    if (!code) { trendLoading.value = false; return; }
+    trendAbort = new AbortController(); trendLoading.value = true;
+    try {
+        const url = apiUrl(`api/companies/${encodeURIComponent(code)}/financial-trends`);
+        url.searchParams.set('scope', scope.value);
+        const result = await get<{ data: TrendYear[] }>(url, trendAbort.signal);
+        if (sequence === trendSequence) trends.value = result.data;
+    } catch {
+        if (sequence === trendSequence) trendError.value = '재무 추이를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
+    } finally { if (sequence === trendSequence) trendLoading.value = false; }
+}, { immediate: true });
+
+const points = computed(() => buildTrendPoints(trends.value ?? []));
+const hasTrend = computed(() => points.value.some(point => [point.revenue, point.operating, point.profit, point.margin].some(value => value !== null)));
+const trendLabels = computed(() => points.value.map(point => `${point.year}년`));
+const revenueSeries = computed(() => [{ label: '매출액', values: points.value.map(p => p.revenue), exact: points.value.map(p => p.revenueText), color: '#547da9' }]);
+const profitSeries = computed(() => [{ label: '영업이익', values: points.value.map(p => p.operating), exact: points.value.map(p => p.operatingText), color: '#315c89' }, { label: '당기순이익', values: points.value.map(p => p.profit), exact: points.value.map(p => p.profitText), color: '#83b4b2' }]);
+const marginSeries = computed(() => [{ label: '영업이익률', values: points.value.map(p => p.margin), exact: points.value.map(p => p.marginText), color: '#567baa' }]);
 watch([() => props.selectedCompany?.corp_code, year, report, scope, financeAttempt], async ([code]) => {
     const sequence = ++financeSequence;
     financeAbort?.abort(); financials.value = null; financeError.value = ''; currentTab.value = 'BS';
@@ -135,6 +161,15 @@ function website(url: string | null | undefined): string | null {
             <section class="financial-controls panel" aria-labelledby="financial-title"><div class="panel-heading"><div><h2 id="financial-title">재무제표 조회</h2><p>공시 보고서 기준으로 조회합니다.</p></div></div><div class="control-grid"><label>사업연도<select v-model="year"><option v-for="item in years" :key="item" :value="item">{{ item }}년</option></select></label><label>보고서<select v-model="report"><option value="11011">사업보고서</option><option value="11013">1분기보고서</option><option value="11012">반기보고서</option><option value="11014">3분기보고서</option></select></label><label>재무제표<select v-model="scope"><option value="CFS">연결재무제표</option><option value="OFS">별도재무제표</option></select></label></div></section>
             <div class="section-heading"><div><h2>주요 재무지표</h2><p>명확히 식별되는 계정만 표시합니다. {{ quarterly ? '분·반기 손익은 누적 기준입니다.' : '' }}</p></div><span class="section-meta">{{ scope === 'CFS' ? '연결' : '별도' }} · {{ year }}년</span></div>
             <section class="metrics-grid" aria-label="주요 재무지표"><MetricCard v-for="item in metrics" :key="item.label" v-bind="item" :description="item.label === '영업이익률' ? '영업이익 ÷ 매출액' : '공시 원문 통화 기준'" /></section>
+            <section class="panel trends-panel" aria-labelledby="trends-title"><div class="panel-heading"><div><h2 id="trends-title">연간 재무 추이</h2><p>최근 5개 사업연도 · 사업보고서 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div><span class="subtle-badge">Open DART</span></div>
+                <p v-if="trendLoading" class="financial-message" role="status">연간 재무 추이를 불러오는 중입니다.</p>
+                <p v-else-if="trendError" class="financial-message" role="alert">{{ trendError }} <button type="button" class="retry-button" @click="trendAttempt++">다시 시도</button></p>
+                <p v-else-if="!hasTrend" class="financial-message" role="status">표시할 연간 재무 추이가 없습니다. 공시되지 않았거나 식별 가능한 자료가 없을 수 있습니다.</p>
+                <template v-else><p v-if="trends?.some(item => item.meta.stale)" class="financial-message stale-label">일부 연도에 이전 저장 자료가 포함되어 있습니다.</p><p v-if="points.some(point => point.omittedCurrency)" class="financial-message">원화가 아닌 금액 또는 통화가 확인되지 않은 금액은 차트와 표에서 제외했습니다.</p>
+                    <div class="trends-grid"><FinancialChart title="매출액" unit="억원 · 그래프 근삿값" kind="bar" :labels="trendLabels" :series="revenueSeries" /><FinancialChart title="이익 비교" unit="억원 · 그래프 근삿값" kind="bar" :labels="trendLabels" :series="profitSeries" /><FinancialChart title="영업이익률" unit="%" kind="line" :labels="trendLabels" :series="marginSeries" /></div>
+                    <div class="statement-scroll" tabindex="0" aria-label="연간 재무 추이 표 가로 스크롤"><table><caption>연간 재무 추이 원문 금액 · —는 자료 없음</caption><thead><tr><th scope="col">사업연도</th><th scope="col">매출액</th><th scope="col">영업이익</th><th scope="col">당기순이익</th><th scope="col">영업이익률</th></tr></thead><tbody><tr v-for="point in points" :key="point.year"><th scope="row">{{ point.year }}년</th><td>{{ point.revenueText }}</td><td>{{ point.operatingText }}</td><td>{{ point.profitText }}</td><td>{{ point.marginText }}</td></tr></tbody></table></div>
+                </template>
+            </section>
             <section class="panel statements-panel" aria-labelledby="statements-title"><div class="panel-heading"><div><h2 id="statements-title">전체 재무제표</h2><p v-if="financials?.meta">조회 {{ timestamp(financials.meta) }}<strong v-if="financials.meta.stale" class="stale-label"> · 이전 저장 자료</strong></p><p v-else>선택한 보고서의 공시 계정입니다.</p></div></div>
                 <p v-if="financeLoading" class="financial-message" role="status">재무제표를 불러오는 중입니다.</p><p v-else-if="financeError" class="financial-message" role="alert">{{ financeError }} <button type="button" class="retry-button" @click="financeAttempt++">다시 시도</button></p><div v-else-if="financials && !rows.length" class="financial-message" role="status">해당 조건의 재무제표가 없습니다.<span v-if="scope === 'CFS'"> 별도재무제표를 선택해 확인해 보세요.</span></div>
                 <template v-else-if="rows.length"><div class="statement-tabs" aria-label="재무제표 종류"><button v-for="tab in tabs" :key="tab.id" type="button" :class="{ active: currentTab === tab.id }" :aria-pressed="currentTab === tab.id" @click="currentTab = tab.id">{{ tab.label }}</button></div><div class="statement-scroll" tabindex="0" aria-label="재무제표 표 가로 스크롤"><table><caption>{{ tabs.find(tab => tab.id === currentTab)?.label }} · {{ year }}년 · {{ scope === 'CFS' ? '연결' : '별도' }}</caption><thead><tr><th scope="col">계정과목</th><th scope="col">통화</th><th scope="col">당기{{ showCumulative ? ' 3개월' : '' }}</th><th v-if="showCumulative" scope="col">당기 누적</th><th scope="col">전기{{ showCumulative ? ' 3개월' : '' }}</th><th v-if="showCumulative" scope="col">전기 누적</th></tr></thead><tbody><tr v-for="(row, index) in visibleRows" :key="index"><th scope="row">{{ row.account_nm }}<small v-if="row.account_detail">{{ row.account_detail }}</small></th><td>{{ row.currency || '—' }}</td><td>{{ formatAmount(row.thstrm_amount) }}</td><td v-if="showCumulative">{{ formatAmount(row.thstrm_add_amount) }}</td><td>{{ formatAmount(showCumulative ? row.frmtrm_q_amount : row.frmtrm_amount) }}</td><td v-if="showCumulative">{{ formatAmount(row.frmtrm_add_amount) }}</td></tr><tr v-if="!visibleRows.length"><td :colspan="showCumulative ? 6 : 4">이 재무제표에 표시할 계정이 없습니다.</td></tr></tbody></table></div></template>

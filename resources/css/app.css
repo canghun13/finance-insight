@@ -79,3 +79,11 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .retry-button, .retry-light { padding: 2px 4px; border: 0; background: transparent; text-decoration: underline; font-size: inherit; }
 .retry-button { color: #214d82; }.retry-light { color: #fff; }
 @media (max-width: 767px) { .detail-welcome { flex-direction: column; gap: 20px; }.company-facts { width: 100%; }.control-grid { grid-template-columns: 1fr; }.metric-number { font-size: 17px; } }
+.trends-panel { margin-top: 24px; }
+.trends-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 22px; }
+.trend-chart { min-width: 0; padding: 17px; border: 1px solid #edf1f5; border-radius: 8px; background: #fbfcfe; }
+.trend-chart-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.trend-chart-heading h3 { margin: 0; color: #354a62; font-size: 13px; }
+.trend-chart-heading span { color: #8a98a9; font-size: 10px; text-align: right; }
+.trend-canvas { position: relative; height: 220px; margin-top: 14px; }
+@media (max-width: 1100px) { .trends-grid { grid-template-columns: 1fr; }.trend-canvas { height: 230px; } }

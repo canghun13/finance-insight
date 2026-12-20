@@ -43,4 +43,32 @@ class CompanyDetailController extends Controller
             return response()->json(['error' => ['code' => $exception->reason]], $exception->httpStatus);
         }
     }
+
+    public function trends(Request $request, string $corp_code, DartReadService $dart): JsonResponse
+    {
+        $this->company($corp_code);
+        $params = Validator::make($request->query(), [
+            'scope' => ['required', 'string', 'in:CFS,OFS'],
+        ])->validate();
+
+        try {
+            $years = [];
+            // Use completed calendar years only; each annual statement shares the
+            // existing cache, lock, expiry and stale-on-error policy.
+            for ($year = (int) now()->year - 5; $year < (int) now()->year; $year++) {
+                if ($year < 2015) continue;
+                $result = $dart->statements($corp_code, (string) $year, '11011', $params['scope']);
+                $rows = $result['data'];
+                $years[] = [
+                    'year' => $year,
+                    'data' => $rows === null ? null : array_values(array_filter($rows, fn ($row) => in_array($row['sj_div'], ['IS', 'CIS'], true))),
+                    'meta' => $result['meta'],
+                ];
+            }
+
+            return response()->json(['conditions' => $params + ['report' => '11011'], 'data' => $years]);
+        } catch (DartReadException $exception) {
+            return response()->json(['error' => ['code' => $exception->reason]], $exception->httpStatus);
+        }
+    }
 }
