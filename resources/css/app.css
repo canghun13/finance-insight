@@ -50,3 +50,32 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .search-dropdown li small { flex: none; color: #71839a; font-size: 11px; }
 .search-status { margin: 0; padding: 12px 14px; color: #71839a; font-size: 12px; }
 @media (max-width: 767px) { .search-container { order: 3; width: 100%; } }
+.detail-welcome { gap: 30px; align-items: start; }
+.company-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; width: min(52%, 480px); margin: 2px 0 0; }
+.company-facts dt { color: #a8bed7; font-size: 11px; }
+.company-facts dd { margin: 5px 0 0; overflow-wrap: anywhere; color: #fff; font-size: 12px; line-height: 1.5; }
+.company-facts a { color: #fff; text-decoration: underline; }
+.financial-controls { margin-top: 24px; }
+.control-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 20px; }
+.control-grid label { display: grid; gap: 7px; color: #68788b; font-size: 12px; font-weight: 700; }
+.control-grid select { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid #dce4ed; border-radius: 6px; color: #24354a; background: #fff; }
+.control-grid select:focus-visible { outline: 3px solid #7ca5e9; outline-offset: 2px; }
+.metric-number { overflow-wrap: anywhere; font-size: clamp(15px, 1.7vw, 25px); }
+.statements-panel { margin-top: 24px; }
+.statement-tabs { display: flex; overflow-x: auto; gap: 4px; margin: 20px 0 0; border-bottom: 1px solid #e6ebf1; }
+.statement-tabs button { flex: none; padding: 10px 13px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #71839a; font-size: 12px; }
+.statement-tabs button.active { border-bottom-color: #214d82; color: #214d82; font-weight: 700; }
+.statement-scroll { overflow-x: auto; margin-top: 12px; }
+.statement-scroll table { width: 100%; min-width: 600px; border-collapse: collapse; font-size: 12px; }
+.statement-scroll caption { padding: 8px 0; color: #71839a; text-align: left; }
+.statement-scroll th, .statement-scroll td { padding: 11px 10px; border-bottom: 1px solid #edf1f5; text-align: right; white-space: nowrap; }
+.statement-scroll th:first-child { min-width: 180px; text-align: left; white-space: normal; }
+.statement-scroll thead th { color: #71839a; background: #f7f9fb; }
+.statement-scroll tbody th { color: #354a62; font-weight: 600; }
+.statement-scroll tbody td { color: #53657a; font-variant-numeric: tabular-nums; }
+.statement-scroll small { display: block; margin-top: 4px; color: #8a98a9; font-size: 10px; font-weight: 400; overflow-wrap: anywhere; }
+.financial-message { margin: 20px 0 0; color: #71839a; font-size: 13px; line-height: 1.6; }
+.stale-label { color: #a45b22; }
+.retry-button, .retry-light { padding: 2px 4px; border: 0; background: transparent; text-decoration: underline; font-size: inherit; }
+.retry-button { color: #214d82; }.retry-light { color: #fff; }
+@media (max-width: 767px) { .detail-welcome { flex-direction: column; gap: 20px; }.company-facts { width: 100%; }.control-grid { grid-template-columns: 1fr; }.metric-number { font-size: 17px; } }
