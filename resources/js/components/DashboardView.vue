@@ -5,6 +5,7 @@ import { metricAmount, operatingMargin, selectMetric } from '../financialMetrics
 import { buildTrendPoints, type TrendYear } from '../financialTrends';
 import MetricCard from './MetricCard.vue';
 import FinancialChart from './FinancialChart.vue';
+import FinancialRatios from './FinancialRatios.vue';
 import RecentDisclosures from './RecentDisclosures.vue';
 
 type Meta = { fetched_at: string; stale: boolean };
@@ -164,6 +165,7 @@ function website(url: string | null | undefined): string | null {
             <section class="financial-controls panel" aria-labelledby="financial-title"><div class="panel-heading"><div><h2 id="financial-title">재무제표 조회</h2><p>공시 보고서 기준으로 조회합니다.</p></div></div><div class="control-grid"><label>사업연도<select v-model="year"><option v-for="item in years" :key="item" :value="item">{{ item }}년</option></select></label><label>보고서<select v-model="report"><option value="11011">사업보고서</option><option value="11013">1분기보고서</option><option value="11012">반기보고서</option><option value="11014">3분기보고서</option></select></label><label>재무제표<select v-model="scope"><option value="CFS">연결재무제표</option><option value="OFS">별도재무제표</option></select></label></div></section>
             <div class="section-heading"><div><h2>주요 재무지표</h2><p>명확히 식별되는 계정만 표시합니다. {{ quarterly ? '분·반기 손익은 누적 기준입니다.' : '' }}</p></div><span class="section-meta">{{ scope === 'CFS' ? '연결' : '별도' }} · {{ year }}년</span></div>
             <section class="metrics-grid" aria-label="주요 재무지표"><MetricCard v-for="item in metrics" :key="item.label" v-bind="item" :description="item.label === '영업이익률' ? '영업이익 ÷ 매출액' : '공시 원문 통화 기준'" /></section>
+            <FinancialRatios :corp-code="selectedCompany.corp_code" :year="year" :scope="scope" :report="report" :financials="financials" :finance-loading="financeLoading" :trend-loading="trendLoading" />
             <section class="panel trends-panel" aria-labelledby="trends-title"><div class="panel-heading"><div><h2 id="trends-title">연간 재무 추이</h2><p>최근 5개 사업연도 · 사업보고서 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div><span class="subtle-badge">Open DART</span></div>
                 <p v-if="trendLoading" class="financial-message" role="status">연간 재무 추이를 불러오는 중입니다.</p>
                 <p v-else-if="trendError" class="financial-message" role="alert">{{ trendError }} <button type="button" class="retry-button" @click="trendAttempt++">다시 시도</button></p>
