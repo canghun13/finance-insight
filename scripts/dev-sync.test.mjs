@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 const script = join(dirname(fileURLToPath(import.meta.url)), 'dev-sync.mjs');
+const targetScript = join(dirname(script), 'dev-target.mjs');
+const deployScript = join(dirname(script), 'dev-deploy.mjs');
+const development = { name: 'Finance Insight Dev', protocol: 'sftp', host: 'ssh-canghun13.alwaysdata.net', port: 22, username: 'canghun13', remotePath: '/home/canghun13/finance-insight-dev/', ignore: ['/custom/*'] };
+const production = { ...development, name: 'Finance Insight Production', remotePath: '/home/canghun13/finance-insight/', ignore: ['/production-only/*'] };
 const tempRoot = resolve(tmpdir());
 const fixture = mkdtempSync(join(tempRoot, 'finance-insight-sync-test-'));
 const outside = mkdtempSync(join(tempRoot, 'finance-insight-sync-external-'));
@@ -27,6 +31,8 @@ function sync(...args) { return run(process.execPath, [join(fixture, 'scripts', 
 try {
     mkdirSync(join(fixture, 'scripts'));
     copyFileSync(script, join(fixture, 'scripts', 'dev-sync.mjs'));
+    copyFileSync(targetScript, join(fixture, 'scripts', 'dev-target.mjs'));
+    copyFileSync(deployScript, join(fixture, 'scripts', 'dev-deploy.mjs'));
     git('init', '-q');
     put('.gitignore', 'ignored-new.txt\n.env\n');
     put('staged.txt', 'staged');
@@ -50,7 +56,8 @@ try {
     put('secrets/token.txt');
     put('token.txt');
     put('custom/skip.txt');
-    put('.vscode/sftp.json', JSON.stringify({ ignore: ['/custom/*'] }));
+    put('production-only/keep.txt');
+    put('.vscode/sftp.json', JSON.stringify(development));
     writeFileSync(join(outside, 'outside.txt'), 'private');
     symlinkSync(outside, join(fixture, 'outside-link'), process.platform === 'win32' ? 'junction' : 'dir');
 
@@ -71,6 +78,7 @@ try {
         assert.match(output, /\[EXCLUDE\] secrets \(safety rule\)/);
         assert.match(output, /\[EXCLUDE\] token\.txt \(safety rule\)/);
         assert.match(output, /\[EXCLUDE\] custom\/skip\.txt \(SFTP ignore\)/);
+        assert.match(output, /\[UPLOAD\] production-only\/keep\.txt/);
         assert.match(output, /\[EXCLUDE\] outside-link\/? \((?:symbolic link|invalid path)\)/);
         assert.doesNotMatch(output, /outside\.txt/);
         assert.doesNotMatch(output, /ignored-new\.txt/);
@@ -89,6 +97,50 @@ try {
         assert.equal(extracted.stdout.toString(), 'test');
     });
 
+    await test('both tools select the development entry from an array and retain its ignore rules', () => {
+        put('.vscode/sftp.json', JSON.stringify([production, development]));
+        const output = sync('--dry-run');
+        assert.match(output, /\[EXCLUDE\] custom\/skip\.txt \(SFTP ignore\)/);
+        assert.match(output, /\[UPLOAD\] production-only\/keep\.txt/);
+        assert.match(output, /ssh-canghun13\.alwaysdata\.net:\/home\/canghun13\/finance-insight-dev\//);
+        const deploy = run(process.execPath, [join(fixture, 'scripts', 'dev-deploy.mjs'), '--dry-run']);
+        assert.match(deploy, /finance-insight-dev\/public\/build/);
+        assert.match(deploy, /no build or server connection/);
+    });
+
+    await test('both tools accept a single development object', () => {
+        put('.vscode/sftp.json', JSON.stringify(development));
+        assert.match(sync('--dry-run'), /\[EXCLUDE\] custom\/skip\.txt \(SFTP ignore\)/);
+        assert.match(run(process.execPath, [join(fixture, 'scripts', 'dev-deploy.mjs'), '--dry-run']), /finance-insight-dev\/public\/build/);
+    });
+
+    await test('both tools fail closed for missing, ambiguous, invalid or production-only targets', () => {
+        for (const config of [production, [production], [development, development], [], {}, { ...development, host: 'other.example' }, { ...development, username: 'other' }, { ...development, port: 2222 }, { ...development, remotePath: '/home/canghun13/finance-insight-dev/../finance-insight' }, { ...development, ignore: [1] }]) {
+            put('.vscode/sftp.json', JSON.stringify(config));
+            for (const name of ['dev-sync.mjs', 'dev-deploy.mjs']) {
+                const result = spawnSync(process.execPath, [join(fixture, 'scripts', name), '--dry-run'], { cwd: fixture, encoding: 'utf8' });
+                assert.notEqual(result.status, 0, `${name}: ${JSON.stringify(config)}`);
+                assert.match(result.stderr, /\[FAIL\]/);
+                assert.doesNotMatch(result.stdout, /\[TARGET\]|\[UPLOAD\]|\[BUILD\]/);
+            }
+        }
+        rmSync(join(fixture, '.vscode', 'sftp.json'));
+        for (const name of ['dev-sync.mjs', 'dev-deploy.mjs']) {
+            const result = spawnSync(process.execPath, [join(fixture, 'scripts', name)], { cwd: fixture, encoding: 'utf8' });
+            assert.notEqual(result.status, 0);
+            assert.match(result.stderr, /Cannot read SFTP configuration/);
+            assert.doesNotMatch(result.stdout, /\[TARGET\]|\[UPLOAD\]|\[BUILD\]|\[WATCH\]/);
+        }
+        put('.vscode/sftp.json', JSON.stringify([production]));
+        for (const name of ['dev-sync.mjs', 'dev-deploy.mjs']) {
+            const result = spawnSync(process.execPath, [join(fixture, 'scripts', name)], { cwd: fixture, encoding: 'utf8' });
+            assert.notEqual(result.status, 0);
+            assert.match(result.stderr, /Cannot uniquely identify/);
+            assert.doesNotMatch(result.stdout, /\[TARGET\]|\[UPLOAD\]|\[BUILD\]|\[WATCH\]/);
+        }
+        put('.vscode/sftp.json', JSON.stringify(development));
+    });
+
     await test('unknown arguments fail without connecting', () => {
         const result = spawnSync(process.execPath, [join(fixture, 'scripts', 'dev-sync.mjs'), '--unknown'], { cwd: fixture, encoding: 'utf8' });
         assert.notEqual(result.status, 0);
@@ -99,8 +151,11 @@ try {
         const empty = join(fixture, 'empty-repo');
         mkdirSync(join(empty, 'scripts'), { recursive: true });
         copyFileSync(script, join(empty, 'scripts', 'dev-sync.mjs'));
+        copyFileSync(targetScript, join(empty, 'scripts', 'dev-target.mjs'));
         run('git', ['init', '-q'], { cwd: empty });
-        writeFileSync(join(empty, '.git', 'info', 'exclude'), 'scripts/\n');
+        mkdirSync(join(empty, '.vscode'));
+        writeFileSync(join(empty, '.vscode', 'sftp.json'), JSON.stringify(development));
+        writeFileSync(join(empty, '.git', 'info', 'exclude'), 'scripts/\n.vscode/\n');
         const output = run(process.execPath, [join(empty, 'scripts', 'dev-sync.mjs'), '--dry-run'], { cwd: empty });
         assert.match(output, /No files to upload/);
     });

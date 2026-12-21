@@ -50,5 +50,5 @@ export function useAuth() {
     const onVisibility = () => { if (document.visibilityState === 'visible') void refresh(); };
     onMounted(() => { void refresh(); document.addEventListener('visibilitychange', onVisibility); });
     onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibility));
-    return { user, checking, notice, submit, logout };
+    return { user, checking, notice, submit, logout, refresh };
 }
