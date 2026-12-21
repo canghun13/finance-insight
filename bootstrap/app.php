@@ -21,7 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
         $exceptions->respond(function (Response $response) {
-            if (request()->is('api/register', 'api/login', 'api/logout', 'api/me', 'api/watchlist', 'api/watchlist/*')) {
+            if (request()->is('api/register', 'api/login', 'api/logout', 'api/me', 'api/watchlist', 'api/watchlist/*', 'api/watchlist-disclosures', 'api/watchlist-disclosures/*')) {
                 $response->headers->set('Cache-Control', 'no-store, private');
             }
 

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { WatchlistCompany } from '../useWatchlist';
+import type { Company } from '../company';
 import AppIcon from './AppIcon.vue';
-defineProps<{ authenticated: boolean; checking: boolean; companies: WatchlistCompany[]; loading: boolean; error: string; pending: string[] }>();
-defineEmits<{ login: []; select: [company: WatchlistCompany]; remove: [company: WatchlistCompany]; retry: [] }>();
+import WatchlistDisclosures from './WatchlistDisclosures.vue';
+defineProps<{ authenticated: boolean; userId: number | null; ready: boolean; checking: boolean; companies: WatchlistCompany[]; loading: boolean; error: string; pending: string[] }>();
+defineEmits<{ login: []; select: [company: Company]; remove: [company: WatchlistCompany]; retry: [] }>();
 </script>
 
 <template>
@@ -15,5 +17,6 @@ defineEmits<{ login: []; select: [company: WatchlistCompany]; remove: [company: 
             <div v-else-if="!companies.length" class="watchlist-empty"><span class="empty-icon"><AppIcon name="star" /></span><strong>아직 등록한 관심기업이 없습니다</strong><p>기업을 검색한 뒤 상세 화면에서 관심기업으로 등록해 보세요.</p></div>
             <template v-else><p v-if="error" class="watchlist-error" role="alert">{{ error }} <button class="retry-button" @click="$emit('retry')">다시 불러오기</button></p><ul class="watchlist-list"><li v-for="company in companies" :key="company.corp_code"><button class="watchlist-company" @click="$emit('select', company)"><span class="watchlist-icon"><AppIcon name="star" :size="18" /></span><span><strong>{{ company.corp_name }}</strong><small>{{ company.stock_code || company.corp_code }} <span v-if="!company.is_active"> · 비활성</span></small></span></button><button class="watchlist-remove" :disabled="pending.includes(company.corp_code)" :aria-label="`${company.corp_name} 관심기업 해제`" @click="$emit('remove', company)">{{ pending.includes(company.corp_code) ? '처리 중…' : '해제' }}</button></li></ul></template>
         </section>
+        <WatchlistDisclosures v-if="authenticated && !checking && ready && companies.length" :user-id="userId" :companies="companies" :ready="ready" @select="$emit('select', $event)" />
     </div>
 </template>
