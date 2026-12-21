@@ -11,8 +11,8 @@ type Meta = { fetched_at: string; stale: boolean };
 type Profile = { corp_name: string; corp_name_eng: string | null; ceo_nm: string | null; corp_cls: string | null; adres: string | null; hm_url: string | null; induty_code: string | null; est_dt: string | null; acc_mt: string | null };
 type Row = { rcept_no: string | null; sj_div: string; account_id: string | null; account_nm: string; account_detail: string | null; thstrm_nm: string | null; thstrm_amount: string | null; thstrm_add_amount: string | null; frmtrm_nm: string | null; frmtrm_amount: string | null; frmtrm_q_nm: string | null; frmtrm_q_amount: string | null; frmtrm_add_amount: string | null; bfefrmtrm_nm: string | null; bfefrmtrm_amount: string | null; ord: string | null; currency: string | null };
 type Result<T> = { data: T | null; meta: Meta };
-const props = defineProps<{ selectedCompany: Company | null }>();
-defineEmits<{ disclosures: [] }>();
+const props = defineProps<{ selectedCompany: Company | null; authenticated: boolean; authChecking: boolean; watchLoaded: boolean; watchLoading: boolean; watched: boolean; watchPending: boolean; watchError: string }>();
+defineEmits<{ disclosures: []; 'watch-toggle': []; 'watch-retry': []; login: [] }>();
 const currentYear = new Date().getFullYear();
 const year = ref(String(currentYear - 1));
 const report = ref('11011');
@@ -154,6 +154,7 @@ function website(url: string | null | undefined): string | null {
         <div class="page-heading"><div><div class="eyebrow"><span></span> OVERVIEW</div><h1>대시보드</h1><p>기업의 재무 흐름을 한눈에 살펴보세요.</p></div><span class="heading-badge">Open DART 제공</span></div>
         <section class="welcome-panel detail-welcome" aria-labelledby="company-title">
             <div class="welcome-copy"><span class="welcome-tag">FINANCE INSIGHT</span><h2 id="company-title">{{ name }}</h2><p v-if="selectedCompany">{{ detailCompany?.stock_code || selectedCompany.stock_code || selectedCompany.corp_code }}</p><p v-else>상단에서 기업명 또는 종목코드를 검색해 주세요.</p>
+                <div v-if="selectedCompany" class="watch-action"><button v-if="!authenticated && !authChecking" type="button" class="watch-toggle" @click="$emit('login')">☆ 관심기업 등록 · 로그인</button><button v-else type="button" class="watch-toggle" :disabled="authChecking || !watchLoaded || watchLoading || watchPending" :aria-pressed="watched" @click="$emit('watch-toggle')">{{ watchPending ? '처리 중…' : watchLoading || authChecking ? '확인 중…' : watched ? '★ 관심기업 해제' : '☆ 관심기업 등록' }}</button><p v-if="watchError" class="watch-action-error" role="alert">{{ watchError }} <button type="button" class="retry-light" @click="$emit('watch-retry')">다시 불러오기</button></p></div>
                 <p v-if="profileLoading" class="welcome-hint" role="status">기업 정보를 불러오는 중입니다.</p><p v-else-if="profileError" class="welcome-hint" role="alert">{{ profileError }} <button type="button" class="retry-light" @click="profileAttempt++">다시 시도</button></p><p v-else-if="selectedCompany && profile && !profile.data" class="welcome-hint" role="status">기업개황 자료가 없습니다.</p>
                 <p v-if="profile?.meta" class="welcome-hint">{{ profile.meta.stale ? '이전 저장 자료 · ' : '' }}조회 {{ timestamp(profile.meta) }}</p>
             </div>

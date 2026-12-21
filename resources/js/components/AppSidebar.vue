@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import AppIcon, { type IconName } from './AppIcon.vue';
-type View = 'dashboard' | 'compare' | 'disclosures';
+type View = 'dashboard' | 'compare' | 'disclosures' | 'watchlist';
 defineProps<{ open: boolean; view: View }>();
 defineEmits<{ close: []; navigate: [view: View] }>();
 const items: { label: string; icon: IconName; view?: View }[] = [
-    { label: '대시보드', icon: 'dashboard', view: 'dashboard' }, { label: '기업 검색', icon: 'search' }, { label: '기업 비교', icon: 'compare', view: 'compare' }, { label: '관심기업', icon: 'star' }, { label: '공시정보', icon: 'document', view: 'disclosures' },
+    { label: '대시보드', icon: 'dashboard', view: 'dashboard' }, { label: '기업 검색', icon: 'search' }, { label: '기업 비교', icon: 'compare', view: 'compare' }, { label: '관심기업', icon: 'star', view: 'watchlist' }, { label: '공시정보', icon: 'document', view: 'disclosures' },
 ];
 </script>
 <template>

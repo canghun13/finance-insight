@@ -1,12 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { destination, host, readDevelopmentConfig } from './dev-target.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const host = 'canghun13@ssh-canghun13.alwaysdata.net';
-const destination = '/home/canghun13/finance-insight-dev';
 const maxBuffer = 128 * 1024 * 1024;
 
 function command(program, args, options = {}) {
@@ -72,14 +71,6 @@ function safeFile(path) {
     const rel = relative(realRoot, realpathSync(current));
     if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return 'outside repository';
     return null;
-}
-
-function sftpRules() {
-    const config = join(root, '.vscode', 'sftp.json');
-    if (!existsSync(config)) return [];
-    const parsed = JSON.parse(readFileSync(config, 'utf8'));
-    if (!Array.isArray(parsed.ignore) || parsed.ignore.some(rule => typeof rule !== 'string')) throw new Error('Invalid SFTP ignore configuration');
-    return parsed.ignore;
 }
 
 function untrackedPaths(rules) {
@@ -163,7 +154,7 @@ function main() {
     const dryRun = args.includes('--dry-run');
     const gitRoot = command('git', ['rev-parse', '--show-toplevel']).toString().trim();
     if (realpathSync(gitRoot) !== realpathSync(root)) throw new Error('Script must reside in the repository root/scripts directory');
-    const rules = sftpRules();
+    const rules = readDevelopmentConfig(root).ignore;
     const paths = new Set([
         ...gitPaths(['diff', '--name-only', '--no-renames', '-z', '--']),
         ...gitPaths(['diff', '--cached', '--name-only', '--no-renames', '-z', '--']),
@@ -185,6 +176,8 @@ function main() {
     if (!files.length) { console.log('[OK] No files to upload.'); return; }
     if (dryRun) { console.log(`[OK] Dry run: ${files.length} file(s); no server connection.`); return; }
 
+    // Abort if the configuration changed while the file list was prepared.
+    if (JSON.stringify(readDevelopmentConfig(root).ignore) !== JSON.stringify(rules)) throw new Error('SFTP configuration changed during sync');
     const key = process.env.FINANCE_INSIGHT_SSH_KEY || join(homedir(), '.ssh', 'laravel_deploy');
     const encoded = Buffer.from(remoteScript, 'utf8').toString('base64');
     const remote = `python3 -c "exec(__import__('base64').b64decode('${encoded}'))"`;
@@ -201,6 +194,7 @@ function main() {
     }
     if (batch.length) batches.push(batch);
     for (const [index, names] of batches.entries()) {
+        if (JSON.stringify(readDevelopmentConfig(root).ignore) !== JSON.stringify(rules)) throw new Error('SFTP configuration changed during sync');
         // Recheck immediately before tar opens the files.
         for (const name of names) {
             const problem = safeFile(name.slice(2));
@@ -209,6 +203,7 @@ function main() {
         let archive;
         try { archive = command('tar', ['-cf', '-', '--', ...names]); }
         catch (error) { throw new Error(`Packaging failed; previous batches may have been uploaded: ${error.message}`); }
+        if (JSON.stringify(readDevelopmentConfig(root).ignore) !== JSON.stringify(rules)) throw new Error('SFTP configuration changed during sync');
         console.log(`[TRANSFER] batch ${index + 1}/${batches.length}`);
         const result = spawnSync('ssh', ['-i', key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', host, remote], { input: archive, stdio: ['pipe', 'inherit', 'inherit'] });
         if (result.error || result.status !== 0) throw new Error(`SSH upload failed; some files may already have been uploaded: ${result.error?.message || `exit ${result.status}`}`);
