@@ -18,6 +18,8 @@ test('retains missing years, negative amounts and exact tooltip values', () => {
     const [point, missing] = buildTrendPoints([...year([revenue('9007199254740993'), operating('-900719925474099'), profit('-2')]), { ...year(null)[0], year: 2025 }]);
     assert.equal(point.operating < 0, true);
     assert.equal(point.revenueText, '9,007조 1,992억 5,474만 993원');
+    assert.equal(point.revenueRaw, '9007199254740993');
+    assert.equal(point.operatingRaw, '-900719925474099');
     assert.equal(point.marginText, '-10.00%');
     assert.equal(missing.revenue, null);
     assert.equal(missing.margin, null);
@@ -31,5 +33,6 @@ test('zero revenue has no margin, conflicting accounts and unknown currencies ar
     assert.equal(conflict.revenue, null);
     const [currency] = buildTrendPoints(year([{ ...revenue('100'), currency: 'USD' }]));
     assert.equal(currency.revenue, null);
+    assert.equal(currency.revenueRaw, null);
     assert.equal(currency.omittedCurrency, true);
 });
