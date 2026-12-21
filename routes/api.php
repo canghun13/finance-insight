@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Route;
 Route::get('/companies/search', CompanySearchController::class)->middleware('throttle:60,1');
 Route::get('/companies', CompanyDirectoryController::class)->middleware('throttle:company-directory');
 Route::get('/financial-screener', FinancialScreenerController::class)->middleware('throttle:financial-screener');
+Route::get('/financial-screener/export', [FinancialScreenerController::class, 'export'])->middleware('throttle:financial-screener');
 Route::get('/disclosures', DisclosureController::class)->middleware('throttle:30,1');
 Route::get('/companies/{corp_code}', [CompanyDetailController::class, 'show'])->middleware('throttle:30,1');
 Route::get('/companies/{corp_code}/financial-statements', [CompanyDetailController::class, 'statements'])->middleware('throttle:30,1');

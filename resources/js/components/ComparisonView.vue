@@ -6,6 +6,7 @@ import type { TrendPoint, TrendYear } from '../financialTrends';
 import { addCompany, annualPoint, canCompare, colors, comparisonPoints, createSequentialLoader, hasValues, metricKeys, metricLabels, removeCompany, type LoadState, type MetricKey } from '../comparison';
 import CompanySearch from './CompanySearch.vue';
 import FinancialChart from './FinancialChart.vue';
+import { csvId, csvNumber, downloadCsv, type CsvCell } from '../csvExport';
 
 const currentYear = new Date().getFullYear();
 const years = Array.from({ length: currentYear - 2014 }, (_, i) => String(currentYear - i));
@@ -77,6 +78,20 @@ function progress<T>(states: Record<string, LoadState<T>>): string {
 const trendYears = computed(() => [...new Set(Object.values(trends.value).flatMap(state => state.data?.map(point => point.year) ?? []))].sort((a, b) => a - b));
 const basicHasData = computed(() => Object.values(basic.value).some(state => state.status === 'success'));
 const trendsHaveData = computed(() => Object.values(trends.value).some(state => state.status === 'success'));
+const exportError = ref('');
+function exportComparison(trend: boolean) {
+    if (busy.value || !(trend ? trendsHaveData.value : basicHasData.value)) return;
+    try {
+        const data: CsvCell[][] = [['기업명', '종목코드', '고유번호', '사업연도', '보고서', '재무제표', '통화', '금액 단위', '매출액', '영업이익', '당기순이익', '영업이익률(%)', '조회 상태']];
+        for (const company of selected.value) {
+            const state = trend ? trends.value[company.corp_code] : basic.value[company.corp_code];
+            const entries = trend ? (trends.value[company.corp_code]?.data ?? []) : (basic.value[company.corp_code]?.data ? [basic.value[company.corp_code]!.data!] : []);
+            if (!entries.length) data.push([company.corp_name, csvId(company.stock_code), csvId(company.corp_code), trend ? '' : year.value, '사업보고서 (11011)', scope.value, 'KRW', '원문 통화 단위', '', '', '', '', status<TrendPoint | TrendPoint[]>(state)]);
+            for (const point of entries) data.push([company.corp_name, csvId(company.stock_code), csvId(company.corp_code), point.year, '사업보고서 (11011)', scope.value, 'KRW', '원문 통화 단위', csvNumber(point.revenueRaw), csvNumber(point.operatingRaw), csvNumber(point.profitRaw), csvNumber(point.marginText === '—' ? null : point.marginText.slice(0, -1)), status<TrendPoint | TrendPoint[]>(state)]);
+        }
+        downloadCsv(trend ? 'comparison-trends' : 'comparison', data); exportError.value = '';
+    } catch { exportError.value = 'CSV 파일을 만들지 못했습니다.'; }
+}
 const currencyOmitted = computed(() => [...Object.values(basic.value).flatMap(s => s.data ? [s.data] : []), ...Object.values(trends.value).flatMap(s => s.data ?? [])].some(point => point.omittedCurrency));
 function textValue(point: TrendPoint | undefined, key: MetricKey): string { return point ? point[`${key}Text`] : '—'; }
 function basicSeries(key: MetricKey) {
@@ -99,6 +114,7 @@ function trendSeries(key: MetricKey) {
             <p class="compare-hint">조건이나 기업을 변경하면 기존 결과가 지워집니다. 연결 자료가 없어도 별도 자료로 자동 전환하지 않습니다.</p>
         </section>
         <section class="panel compare-section" aria-labelledby="comparison-title"><div class="panel-heading"><div><h2 id="comparison-title">주요 재무지표 비교</h2><p>{{ year }}년 · 사업보고서 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div></div>
+            <button v-if="basicHasData" type="button" class="compare-button secondary" :disabled="busy" @click="exportComparison(false)">CSV 다운로드</button><p v-if="exportError" role="alert">{{ exportError }}</p>
             <p v-if="!basicStarted" class="compare-empty">기업과 기준을 선택한 후 비교하기를 눌러주세요.</p>
             <template v-else><p class="compare-progress" role="status">{{ progress(basic) }}</p><ul class="compare-status"><li v-for="(company, index) in selected" :key="company.corp_code"><span class="company-dot" :style="{ background: colors[index] }"></span>{{ company.corp_name }} <strong>{{ status(basic[company.corp_code]) }}</strong></li></ul>
                 <div v-if="basicHasData" class="comparison-charts"><FinancialChart v-for="key in metricKeys" :key="key" :title="metricLabels[key]" :unit="key === 'margin' ? '%' : '억원 · 그래프 근삿값'" kind="bar" :labels="[`${year}년`]" :series="basicSeries(key)" /></div>
@@ -106,6 +122,7 @@ function trendSeries(key: MetricKey) {
             </template>
         </section>
         <section class="panel compare-section" aria-labelledby="trend-comparison-title"><div class="panel-heading"><div><h2 id="trend-comparison-title">최근 5년 재무 추이 비교</h2><p>최근 완료된 5개 사업연도 · 사업보고서 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div><button class="compare-button secondary" type="button" :disabled="!canCompare(selected) || busy" @click="compareTrends">추이 조회</button></div>
+            <button v-if="trendsHaveData" type="button" class="compare-button secondary" :disabled="busy" @click="exportComparison(true)">CSV 다운로드</button>
             <p v-if="!trendsStarted" class="compare-empty">추이 조회를 누르면 기업별 연간 자료를 순서대로 불러옵니다.</p>
             <template v-else><p class="compare-progress" role="status">{{ progress(trends) }}</p><ul class="compare-status"><li v-for="(company, index) in selected" :key="company.corp_code"><span class="company-dot" :style="{ background: colors[index] }"></span>{{ company.corp_name }} <strong>{{ status(trends[company.corp_code]) }}</strong></li></ul>
                 <div v-if="trendsHaveData" class="comparison-charts"><FinancialChart v-for="key in metricKeys" :key="key" :title="metricLabels[key]" :unit="key === 'margin' ? '%' : '억원 · 그래프 근삿값'" kind="line" :labels="trendYears.map(y => `${y}년`)" :series="trendSeries(key)" /></div>

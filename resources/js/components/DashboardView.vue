@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Company } from '../company';
 import { metricAmount, operatingMargin, selectMetric } from '../financialMetrics';
 import { buildTrendPoints, type TrendYear } from '../financialTrends';
+import { csvId, csvNumber, downloadCsv } from '../csvExport';
 import MetricCard from './MetricCard.vue';
 import FinancialChart from './FinancialChart.vue';
 import FinancialRatios from './FinancialRatios.vue';
@@ -26,6 +27,22 @@ const profileError = ref(''), financeError = ref('');
 const profileAttempt = ref(0), financeAttempt = ref(0);
 const trendAttempt = ref(0), trends = ref<TrendYear[] | null>(null), trendLoading = ref(false), trendError = ref('');
 const currentTab = ref('BS');
+const exportError = ref('');
+function exportStatements() {
+    if (!props.selectedCompany || !financials.value?.data?.length) return;
+    try {
+        const company = props.selectedCompany;
+        downloadCsv(`statements-${company.corp_code}-${year.value}`, [
+            ['기업명', '종목코드', '고유번호', '사업연도', '보고서', '재무제표', '접수번호', '재무제표 종류', '계정 ID', '계정명', '상세', '통화', '금액 단위', '당기명', '당기', '당기 누적', '전기명', '전기', '전기 분기명', '전기 3개월', '전기 누적', '전전기명', '전전기', '정렬순서'],
+            ...financials.value.data.map(row => [detailCompany.value?.corp_name ?? company.corp_name, csvId(detailCompany.value?.stock_code ?? company.stock_code), csvId(company.corp_code), year.value, ({ '11011': '사업보고서 (11011)', '11012': '반기보고서 (11012)', '11013': '1분기보고서 (11013)', '11014': '3분기보고서 (11014)' } as Record<string, string>)[report.value] ?? report.value, scope.value, csvId(row.rcept_no), row.sj_div, row.account_id, row.account_nm, row.account_detail, row.currency, '원문 통화 단위', row.thstrm_nm, csvNumber(row.thstrm_amount), csvNumber(row.thstrm_add_amount), row.frmtrm_nm, csvNumber(row.frmtrm_amount), row.frmtrm_q_nm, csvNumber(row.frmtrm_q_amount), csvNumber(row.frmtrm_add_amount), row.bfefrmtrm_nm, csvNumber(row.bfefrmtrm_amount), csvNumber(row.ord)]),
+        ]); exportError.value = '';
+    } catch { exportError.value = 'CSV 파일을 만들지 못했습니다.'; }
+}
+function exportTrends() {
+    if (!props.selectedCompany || !hasTrend.value) return;
+    try { const c = props.selectedCompany; downloadCsv(`trends-${c.corp_code}`, [['기업명', '종목코드', '고유번호', '사업연도', '보고서', '재무제표', '통화', '금액 단위', '매출액', '영업이익', '당기순이익', '영업이익률(%)'], ...points.value.map(p => [detailCompany.value?.corp_name ?? c.corp_name, csvId(detailCompany.value?.stock_code ?? c.stock_code), csvId(c.corp_code), p.year, '사업보고서 (11011)', scope.value, 'KRW', '원문 통화 단위', csvNumber(p.revenueRaw), csvNumber(p.operatingRaw), csvNumber(p.profitRaw), csvNumber(p.marginText === '—' ? null : p.marginText.slice(0, -1))])]); exportError.value = ''; }
+    catch { exportError.value = 'CSV 파일을 만들지 못했습니다.'; }
+}
 let profileAbort: AbortController | undefined, financeAbort: AbortController | undefined;
 let profileSequence = 0, financeSequence = 0;
 let trendAbort: AbortController | undefined, trendSequence = 0;
@@ -166,7 +183,7 @@ function website(url: string | null | undefined): string | null {
             <div class="section-heading"><div><h2>주요 재무지표</h2><p>명확히 식별되는 계정만 표시합니다. {{ quarterly ? '분·반기 손익은 누적 기준입니다.' : '' }}</p></div><span class="section-meta">{{ scope === 'CFS' ? '연결' : '별도' }} · {{ year }}년</span></div>
             <section class="metrics-grid" aria-label="주요 재무지표"><MetricCard v-for="item in metrics" :key="item.label" v-bind="item" :description="item.label === '영업이익률' ? '영업이익 ÷ 매출액' : '공시 원문 통화 기준'" /></section>
             <FinancialRatios :corp-code="selectedCompany.corp_code" :year="year" :scope="scope" :report="report" :financials="financials" :finance-loading="financeLoading" :trend-loading="trendLoading" />
-            <section class="panel trends-panel" aria-labelledby="trends-title"><div class="panel-heading"><div><h2 id="trends-title">연간 재무 추이</h2><p>최근 5개 사업연도 · 사업보고서 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div><span class="subtle-badge">Open DART</span></div>
+            <section class="panel trends-panel" aria-labelledby="trends-title"><button type="button" class="compare-button secondary" :disabled="trendLoading || !hasTrend" @click="exportTrends">재무 추이 CSV 다운로드</button><div class="panel-heading"><div><h2 id="trends-title">연간 재무 추이</h2><p>최근 5개 사업연도 · 사업보고서 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div><span class="subtle-badge">Open DART</span></div>
                 <p v-if="trendLoading" class="financial-message" role="status">연간 재무 추이를 불러오는 중입니다.</p>
                 <p v-else-if="trendError" class="financial-message" role="alert">{{ trendError }} <button type="button" class="retry-button" @click="trendAttempt++">다시 시도</button></p>
                 <p v-else-if="!hasTrend" class="financial-message" role="status">표시할 연간 재무 추이가 없습니다. 공시되지 않았거나 식별 가능한 자료가 없을 수 있습니다.</p>
@@ -175,7 +192,7 @@ function website(url: string | null | undefined): string | null {
                     <div class="statement-scroll" tabindex="0" aria-label="연간 재무 추이 표 가로 스크롤"><table><caption>연간 재무 추이 원문 금액 · —는 자료 없음</caption><thead><tr><th scope="col">사업연도</th><th scope="col">매출액</th><th scope="col">영업이익</th><th scope="col">당기순이익</th><th scope="col">영업이익률</th></tr></thead><tbody><tr v-for="point in points" :key="point.year"><th scope="row">{{ point.year }}년</th><td>{{ point.revenueText }}</td><td>{{ point.operatingText }}</td><td>{{ point.profitText }}</td><td>{{ point.marginText }}</td></tr></tbody></table></div>
                 </template>
             </section>
-            <section class="panel statements-panel" aria-labelledby="statements-title"><div class="panel-heading"><div><h2 id="statements-title">전체 재무제표</h2><p v-if="financials?.meta">조회 {{ timestamp(financials.meta) }}<strong v-if="financials.meta.stale" class="stale-label"> · 이전 저장 자료</strong></p><p v-else>선택한 보고서의 공시 계정입니다.</p></div></div>
+            <section class="panel statements-panel" aria-labelledby="statements-title"><button type="button" class="compare-button secondary" :disabled="financeLoading || !rows.length" @click="exportStatements">전체 재무제표 CSV 다운로드</button><p v-if="exportError" role="alert">{{ exportError }}</p><div class="panel-heading"><div><h2 id="statements-title">전체 재무제표</h2><p v-if="financials?.meta">조회 {{ timestamp(financials.meta) }}<strong v-if="financials.meta.stale" class="stale-label"> · 이전 저장 자료</strong></p><p v-else>선택한 보고서의 공시 계정입니다.</p></div></div>
                 <p v-if="financeLoading" class="financial-message" role="status">재무제표를 불러오는 중입니다.</p><p v-else-if="financeError" class="financial-message" role="alert">{{ financeError }} <button type="button" class="retry-button" @click="financeAttempt++">다시 시도</button></p><div v-else-if="financials && !rows.length" class="financial-message" role="status">해당 조건의 재무제표가 없습니다.<span v-if="scope === 'CFS'"> 별도재무제표를 선택해 확인해 보세요.</span></div>
                 <template v-else-if="rows.length"><div class="statement-tabs" aria-label="재무제표 종류"><button v-for="tab in tabs" :key="tab.id" type="button" :class="{ active: currentTab === tab.id }" :aria-pressed="currentTab === tab.id" @click="currentTab = tab.id">{{ tab.label }}</button></div><div class="statement-scroll" tabindex="0" aria-label="재무제표 표 가로 스크롤"><table><caption>{{ tabs.find(tab => tab.id === currentTab)?.label }} · {{ year }}년 · {{ scope === 'CFS' ? '연결' : '별도' }}</caption><thead><tr><th scope="col">계정과목</th><th scope="col">통화</th><th scope="col">당기{{ showCumulative ? ' 3개월' : '' }}</th><th v-if="showCumulative" scope="col">당기 누적</th><th scope="col">전기{{ showCumulative ? ' 3개월' : '' }}</th><th v-if="showCumulative" scope="col">전기 누적</th></tr></thead><tbody><tr v-for="(row, index) in visibleRows" :key="index"><th scope="row">{{ row.account_nm }}<small v-if="row.account_detail">{{ row.account_detail }}</small></th><td>{{ row.currency || '—' }}</td><td>{{ formatAmount(row.thstrm_amount) }}</td><td v-if="showCumulative">{{ formatAmount(row.thstrm_add_amount) }}</td><td>{{ formatAmount(showCumulative ? row.frmtrm_q_amount : row.frmtrm_amount) }}</td><td v-if="showCumulative">{{ formatAmount(row.frmtrm_add_amount) }}</td></tr><tr v-if="!visibleRows.length"><td :colspan="showCumulative ? 6 : 4">이 재무제표에 표시할 계정이 없습니다.</td></tr></tbody></table></div></template>
             </section><p class="data-note">출처: 금융감독원 Open DART · 원문 공시 기준이며 투자 판단은 이용자의 책임입니다.</p>

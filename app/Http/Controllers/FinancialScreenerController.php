@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class FinancialScreenerController extends Controller
 {
@@ -14,6 +15,16 @@ class FinancialScreenerController extends Controller
     private const RATIOS = ['roe', 'roa', 'net_margin', 'debt_ratio', 'current_ratio', 'revenue_growth', 'operating_growth', 'profit_growth'];
 
     public function __invoke(Request $request): JsonResponse
+    {
+        return $this->respond($request, false);
+    }
+
+    public function export(Request $request): StreamedResponse
+    {
+        return $this->respond($request, true);
+    }
+
+    private function respond(Request $request, bool $export): JsonResponse|StreamedResponse
     {
         $rules = ['year' => ['required', 'integer', 'min:2015', 'max:'.now()->year], 'scope' => ['required', 'in:CFS,OFS'],
             'q' => ['nullable', 'string', 'max:100'], 'sort' => ['sometimes', 'required', 'in:corp_name,stock_code,'.implode(',', [...self::AMOUNTS, ...self::RATIOS])],
@@ -55,7 +66,36 @@ class FinancialScreenerController extends Controller
         if ($amountUsed) $query->where('fs.currency', 'KRW');
         $column = in_array($sort, ['corp_name', 'stock_code'], true) ? 'c.'.$sort : 'fs.'.$sort;
         if (! in_array($sort, ['corp_name', 'stock_code'], true)) $query->orderByRaw("CASE WHEN {$column} IS NULL THEN 1 ELSE 0 END");
-        $page = $query->orderBy($column, $direction)->orderBy('c.corp_code')->paginate((int) ($params['per_page'] ?? 20), ['c.corp_code', 'c.corp_name', 'c.stock_code', 'fs.currency', 'fs.collected_at', 'fs.complete', ...array_map(fn ($field) => 'fs.'.$field, [...self::AMOUNTS, ...self::RATIOS])], 'page', (int) ($params['page'] ?? 1));
+        $columns = ['c.corp_code', 'c.corp_name', 'c.stock_code', 'fs.currency', 'fs.collected_at', 'fs.complete', ...array_map(fn ($field) => 'fs.'.$field, [...self::AMOUNTS, ...self::RATIOS])];
+        $query->orderBy($column, $direction)->orderBy('c.corp_code');
+        if ($export) {
+            if (! (clone $query)->exists()) throw ValidationException::withMessages(['export' => '다운로드할 자료가 없습니다.']);
+            return response()->streamDownload(function () use ($query, $columns, $params) {
+                $out = fopen('php://output', 'wb'); fwrite($out, "\xEF\xBB\xBF");
+                fputcsv($out, ['기업명', '종목코드', '고유번호', '사업연도', '보고서', '재무제표', '통화', '금액 단위', '수집일', '매출액', '영업이익', '당기순이익', 'ROE(%)', 'ROA(%)', '순이익률(%)', '부채비율(%)', '유동비율(%)', '매출액 증가율(%)', '영업이익 증가율(%)', '당기순이익 증가율(%)'], ',', '"', '', "\r\n");
+                foreach ($query->select($columns)->cursor() as $row) {
+                    $values = [$row->corp_name, $row->stock_code, $row->corp_code, $params['year'], '사업보고서 (11011)', $params['scope'], $row->currency, '원문 통화 단위', $row->collected_at];
+                    foreach (self::AMOUNTS as $field) $values[] = $row->$field === null ? '' : (string) $row->$field;
+                    foreach (self::RATIOS as $field) {
+                        if ($row->$field === null) { $values[] = ''; continue; }
+                        $raw = (string) $row->$field; $negative = str_starts_with($raw, '-'); $digits = str_pad(ltrim($raw, '-'), 3, '0', STR_PAD_LEFT);
+                        $values[] = ($negative ? '-' : '').substr($digits, 0, -2).'.'.substr($digits, -2);
+                    }
+                    foreach ($values as $index => &$value) {
+                        if ($value === null || $value === '') { $value = ''; continue; }
+                        $value = (string) $value;
+                        if ($index === 1 || $index === 2) $value = "'".$value;
+                        elseif ($index >= 9) {
+                            if (! preg_match('/\A-?\d+(?:\.\d+)?\z/', $value) || strlen(ltrim(str_replace(['-', '.'], '', $value), '0')) > 15) $value = "'".$value;
+                        } elseif (preg_match('/\A[\s\x00-\x1f]*[=+\-@]/u', $value)) $value = "'".$value;
+                    }
+                    unset($value);
+                    fputcsv($out, $values, ',', '"', '', "\r\n");
+                }
+                fclose($out);
+            }, 'financial-screener.csv', ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'no-store']);
+        }
+        $page = $query->paginate((int) ($params['per_page'] ?? 20), $columns, 'page', (int) ($params['page'] ?? 1));
         $data = array_map(function ($item) {
             foreach ([...self::AMOUNTS, ...self::RATIOS] as $field) if ($item->$field !== null) $item->$field = (string) $item->$field;
             return $item;
