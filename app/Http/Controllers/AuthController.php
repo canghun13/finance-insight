@@ -35,10 +35,12 @@ class AuthController extends Controller
             throw $exception;
         }
 
+        $user->refresh();
         Auth::login($user);
         $request->session()->regenerate();
         $request->session()->regenerateToken();
         $request->session()->put('auth_password_hash', $user->getAuthPassword());
+        $request->session()->put('auth_session_version', $user->session_version);
 
         return $this->userResponse($request, 201);
     }
@@ -51,13 +53,14 @@ class AuthController extends Controller
             'password' => ['required', 'string', 'max:255'],
         ]);
 
-        if (! Auth::attempt($credentials)) {
+        if (! Auth::attempt($credentials + ['is_suspended' => false])) {
             throw ValidationException::withMessages(['email' => '이메일 또는 비밀번호가 올바르지 않습니다.']);
         }
 
         $request->session()->regenerate();
         $request->session()->regenerateToken();
         $request->session()->put('auth_password_hash', $request->user()->getAuthPassword());
+        $request->session()->put('auth_session_version', $request->user()->session_version);
 
         return $this->userResponse($request);
     }
@@ -81,7 +84,7 @@ class AuthController extends Controller
         $user = $request->user();
 
         return response()->json([
-            'user' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email],
+            'user' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'is_admin' => $user->is_admin],
             'csrf_token' => $request->session()->token(),
         ], $status);
     }

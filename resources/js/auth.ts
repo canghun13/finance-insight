@@ -1,4 +1,4 @@
-export type AuthUser = { id: number; name: string; email: string };
+export type AuthUser = { id: number; name: string; email: string; is_admin?: boolean };
 export type AuthPayload = { user?: AuthUser; csrf_token?: string };
 export type FieldErrors = Record<string, string[]>;
 

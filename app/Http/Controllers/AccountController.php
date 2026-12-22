@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\Administration;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -72,7 +73,11 @@ class AccountController extends Controller
     {
         $request->validate(['current_password' => ['required', 'string', 'current_password'], 'confirmation' => ['required', Rule::in(['탈퇴'])]]);
         $user = $request->user();
-        DB::transaction(function () use ($user) {
+        Administration::locked(function () use ($user) {
+            $user = User::findOrFail($user->id);
+            if ($user->is_admin && User::where('is_admin', true)->count() <= 1) {
+                throw ValidationException::withMessages(['confirmation' => '마지막 관리자는 탈퇴할 수 없습니다.']);
+            }
             DB::table('password_reset_tokens')->where('email', $user->email)->delete();
             $user->delete();
         });
@@ -88,6 +93,6 @@ class AccountController extends Controller
     {
         $user = $request->user();
 
-        return response()->json(['user' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email], 'csrf_token' => $request->session()->token()]);
+        return response()->json(['user' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'is_admin' => $user->is_admin], 'csrf_token' => $request->session()->token()]);
     }
 }

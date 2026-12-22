@@ -26,6 +26,7 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('financial-screener', fn (Request $request) => Limit::perMinute(60)->by($request->ip()));
         RateLimiter::for('watchlist-disclosures', fn (Request $request) => Limit::perMinute(30)->by((string) ($request->user()?->id ?? $request->ip())));
         RateLimiter::for('register', fn (Request $request) => Limit::perMinute(5)->by($request->ip()));
+        RateLimiter::for('admin', fn (Request $request) => Limit::perMinute(60)->by((string) $request->user()->id));
         RateLimiter::for('account', fn (Request $request) => [
             Limit::perMinute(10)->by('user:'.$request->user()->id),
             Limit::perMinute(30)->by('ip:'.$request->ip()),
