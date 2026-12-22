@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Company;
 use App\Services\FinancialSnapshotMapper;
+use App\Services\QuarterlyMetrics;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -136,5 +137,37 @@ class QuarterlySnapshotsTest extends TestCase
         $this->assertNull($read()['amounts']['revenue']['current_scaled_1e30']);
         $this->assertSame('untouched', DB::table('financial_snapshots')->where(['company_id' => $company->id, 'year' => 2024, 'scope' => 'CFS'])->value('period_metrics'));
         $this->assertSame('untouched', DB::table('financial_snapshots')->where(['company_id' => $company->id, 'year' => 2025, 'scope' => 'OFS'])->value('period_metrics'));
+    }
+
+    public function test_incomplete_response_repairs_only_missing_or_old_metrics_using_preserved_snapshot(): void
+    {
+        $company = Company::where('corp_code', '00000001')->firstOrFail();
+        $income = ['statement' => 'IS', 'thstrm_dt' => '2025.01.01 ~ 2025.06.30', 'frmtrm_dt' => '2024.01.01 ~ 2024.06.30',
+            'quarter' => '200', 'cumulative' => '400', 'prior_year_quarter' => '100', 'prior_year_cumulative' => '200'];
+        $balance = ['statement' => 'BS', 'thstrm_dt' => '2025.06.30 현재', 'frmtrm_dt' => '2024.12.31 현재', 'period_end' => '1000', 'previous_year_end' => '800'];
+        $accounts = ['revenue' => $income, 'operating' => $income, 'profit' => $income, 'assets' => $balance, 'equity' => $balance, 'liabilities' => $balance, 'current_assets' => $balance, 'current_liabilities' => $balance];
+        $original = json_encode($accounts, JSON_THROW_ON_ERROR);
+        DB::table('financial_snapshots')->insert(['company_id' => $company->id, 'year' => 2025, 'report' => '11012', 'scope' => 'CFS',
+            'currency' => 'KRW', 'receipt' => '20260301000001', 'accounts' => '{}', 'period_accounts' => $original,
+            'period_metrics' => null, 'complete' => true, 'collected_at' => '2025-01-01 00:00:00', 'updated_at' => '2025-01-02 00:00:00']);
+        $rows = $this->rows('11012'); $rows[0]['thstrm_add_amount'] = null; $rows[0]['thstrm_amount'] = '999';
+        Http::fake(fn () => Http::response(['status' => '000', 'list' => $rows]));
+        $run = fn () => $this->artisan('dart:sync-financials', ['--year' => ['2025'], '--report' => '11012'])->assertSuccessful();
+        $read = fn () => DB::table('financial_snapshots')->where(['company_id' => $company->id, 'year' => 2025, 'report' => '11012', 'scope' => 'CFS'])->first();
+        $run(); $saved = $read();
+        $this->assertSame($original, $saved->period_accounts);
+        $this->assertSame('20260301000001', $saved->receipt);
+        $this->assertSame('2025-01-01 00:00:00', $saved->collected_at);
+        $this->assertSame('2025-01-02 00:00:00', $saved->updated_at);
+        $metrics = json_decode($saved->period_metrics, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(QuarterlyMetrics::VERSION, $metrics['version']);
+        $this->assertSame(10000, $metrics['metrics']['quarter']['revenue_growth']);
+        DB::table('financial_snapshots')->where('id', $saved->id)->update(['period_metrics' => json_encode(['version' => 1])]);
+        $run(); $this->assertSame(QuarterlyMetrics::VERSION, json_decode($read()->period_metrics, true)['version']);
+        $current = '{"version":'.QuarterlyMetrics::VERSION.', "marker":"keep"}';
+        DB::table('financial_snapshots')->where('id', $saved->id)->update(['period_metrics' => $current]);
+        $run(); $this->assertSame($current, $read()->period_metrics);
+        DB::table('financial_snapshots')->where('id', $saved->id)->update(['period_metrics' => null, 'period_accounts' => '{"revenue":{}}']);
+        $run(); $this->assertNull($read()->period_metrics);
     }
 }

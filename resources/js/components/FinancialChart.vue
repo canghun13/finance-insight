@@ -18,6 +18,7 @@ function draw() {
                 tooltip: { callbacks: { label: context => `${context.dataset.label}: ${props.series[context.datasetIndex]?.exact[context.dataIndex] ?? '—'}` } } },
             scales: { x: { grid: { display: false }, ticks: { color: '#71839a' } }, y: { ticks: { color: '#8a98a9', maxTicksLimit: 5 }, grid: { color: '#edf1f5' } } } },
     });
+    canvas.value.dataset.chartValues = JSON.stringify(chart.data.datasets.map(dataset => dataset.data));
 }
 onMounted(draw);
 watch(() => [props.labels, props.series, props.kind], draw, { deep: true });
