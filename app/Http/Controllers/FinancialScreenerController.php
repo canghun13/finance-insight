@@ -39,7 +39,7 @@ class FinancialScreenerController extends Controller
         $coverage->count = (int) $coverage->count;
         $coverage->incomplete = (int) $coverage->incomplete;
         $coverage->active_companies = DB::table('companies')->where('is_active', true)->count();
-        $coverage->latest_run = DB::table('financial_sync_runs')->where('year', $params['year'])->orderByDesc('id')->first(['status', 'processed', 'success', 'missing', 'failed', 'updated_at']);
+        $coverage->latest_run = DB::table('financial_sync_runs')->where('year', $params['year'])->where('report', '11011')->orderByDesc('id')->first(['status', 'processed', 'success', 'missing', 'failed', 'updated_at']);
         $query = clone $base;
         if (isset($params['q']) && trim($params['q']) !== '') {
             $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($params['q']));

@@ -11,9 +11,9 @@ final class FinancialSnapshotMapper
         '당기순이익' => ['profit', 'IS'], '당기순이익(손실)' => ['profit', 'IS'],
     ];
 
-    public function map(array $rows): array
+    public function map(array $rows, string $report = '11011'): array
     {
-        $accounts = []; $sources = []; $currencies = []; $receipts = []; $invalid = false;
+        $accounts = []; $periodAccounts = []; $sources = []; $currencies = []; $receipts = []; $invalid = false;
         foreach ($rows as $row) {
             $definition = self::ACCOUNTS[$row['account_nm'] ?? ''] ?? null;
             if (! $definition || ($row['sj_div'] ?? null) !== $definition[1]) continue;
@@ -32,10 +32,36 @@ final class FinancialSnapshotMapper
             $current = is_string($row['thstrm_amount'] ?? null) ? FinancialInteger::amount($row['thstrm_amount']) : null;
             $previous = is_string($row['frmtrm_amount'] ?? null) ? FinancialInteger::amount($row['frmtrm_amount']) : null;
             $accounts[$name] = ['current' => $current, 'previous' => $previous];
+            if ($report !== '11011') {
+                $fields = $definition[1] === 'BS'
+                    ? ['period_end' => 'thstrm_amount', 'previous_year_end' => 'frmtrm_amount']
+                    : ['quarter' => 'thstrm_amount', 'cumulative' => 'thstrm_add_amount', 'prior_year_quarter' => 'frmtrm_amount', 'prior_year_cumulative' => 'frmtrm_add_amount'];
+                $periodAccounts[$name] = ['statement' => $definition[1]];
+                foreach ($fields as $label => $field) {
+                    $raw = $row[$field] ?? null;
+                    if ($raw !== null && ! is_string($raw)) { $invalid = true; $raw = null; }
+                    $periodAccounts[$name][$label] = is_string($raw) && FinancialInteger::amount($raw) !== null ? $raw : null;
+                }
+                foreach (['thstrm_dt', 'frmtrm_dt'] as $field) {
+                    $raw = $row[$field] ?? null;
+                    if ($raw !== null && ! is_string($raw)) { $invalid = true; $raw = null; }
+                    $periodAccounts[$name][$field] = $raw;
+                }
+            }
             $sources[$name] = $source;
         }
         if (count($currencies) !== 1 || count($receipts) !== 1) $invalid = true;
         $complete = ! $invalid && count($accounts) === 8 && ! in_array(null, array_column($accounts, 'current'), true);
+        if ($report !== '11011') {
+            foreach ($periodAccounts as $entry) {
+                if ($entry['statement'] === 'IS' && ($entry['quarter'] === null || $entry['cumulative'] === null)) $complete = false;
+            }
+            return ['valid' => ! $invalid, 'complete' => $complete, 'accounts' => [], 'period_accounts' => $periodAccounts,
+                'currency' => count($currencies) === 1 ? array_key_first($currencies) : null,
+                'receipt' => count($receipts) === 1 ? array_key_first($receipts) : null,
+                'ratios' => array_fill_keys(['roe', 'roa', 'net_margin', 'debt_ratio', 'current_ratio', 'revenue_growth', 'operating_growth', 'profit_growth'], null),
+                'amounts' => array_fill_keys(['revenue', 'operating', 'profit'], null)];
+        }
         $value = fn (string $name, string $period = 'current') => $accounts[$name][$period] ?? null;
         $ratio = fn ($a, $b) => $a !== null && $b !== null ? FinancialInteger::percent($a, $b) : null;
         $average = function ($a, $b, $c) use ($ratio) {
