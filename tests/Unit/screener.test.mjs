@@ -36,3 +36,18 @@ test('loader aborts and ignores stale requests', async () => {
     assert.equal(signal.aborted, true); finish({ ok: true, json: async () => ({ data: [2] }) }); await old;
     assert.deepEqual(states.at(-1).data, { data: [1] });
 });
+
+test('quarterly parameters use separate API and preserve exact decimal values', () => {
+    const filter = { ...defaults(), mode: 'quarter', year: '2026', quarter: '3', basis: 'cumulative', scope: 'OFS', operating_margin_min: '12.34', revenue_min: '9007199254740993.01' };
+    const saved = saveFilters(new URL('https://example.test/dev/?view=screener'), filter);
+    const restored = readFilters(saved);
+    assert.equal(restored.mode, 'quarter'); assert.equal(restored.quarter, '3'); assert.equal(restored.basis, 'cumulative');
+    const request = requestUrl('https://example.test/dev/', restored);
+    assert.equal(request.pathname, '/dev/api/quarterly-screener');
+    assert.equal(request.searchParams.get('revenue_min'), '9007199254740993.01');
+    assert.equal(request.searchParams.has('mode'), false);
+    assert.equal(displayScaled('9007199254740993.01', false), '9,007,199,254,740,993.01');
+    const annual = requestUrl('https://example.test/dev/', { ...filter, mode: 'annual' });
+    assert.equal(annual.searchParams.has('quarter'), false);
+    assert.equal(annual.searchParams.has('operating_margin_min'), false);
+});

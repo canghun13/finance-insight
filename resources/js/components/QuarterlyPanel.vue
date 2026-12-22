@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { Company } from '../company';
 import FinancialChart from './FinancialChart.vue';
+import { csvId, csvNumber, downloadCsv, type CsvCell } from '../csvExport';
 import { comparableForMetric, createQuarterLoader, definitions, exactAmount, exactRatio, metric, periodKey, usable, type Basis, type Metric, type QuarterPoint } from '../quarterlyTrends';
 
 const props = defineProps<{ companies: Company[]; scope: string; comparison?: boolean; initialBasis?: Basis; initialMetric?: Metric; endYear?: string }>();
@@ -57,13 +58,36 @@ const series = computed(() => props.companies.map((company, index) => ({
     exact: keys.value.map(key => display(find(company.corp_code, key))),
 })));
 const statusLabels: Record<string, string> = { available: '정상', not_collected: '미수집', period_unverified: '기간 확인 불가', incomplete: '불완전', calculation_unavailable: '계산 불가' };
+const hasExport = computed(() => Object.values(responses.value).some(rows => rows.some(point => point.status !== 'not_collected')));
+const exportError = ref('');
+function exportQuarterly() {
+    if (loading.value || !hasExport.value) return;
+    try {
+        const rows: CsvCell[][] = [['기업명', '종목코드', '고유번호', '사업연도', '분기', '실적 기준', '재무제표', '회계기간', '통화', '수집 상태', '출처', ...definitions.map(item => item[1] + (item[2] === 'ratio' ? '(%)' : ''))]];
+        for (const company of props.companies) for (const point of responses.value[company.corp_code] ?? []) {
+            if (point.status === 'not_collected') continue;
+            const values = definitions.map(([key, , kind]) => {
+                const raw = metric(point, basis.value, key);
+                if (kind === 'amount') return csvNumber(raw);
+                const formatted = exactRatio(raw);
+                return csvNumber(formatted === '—' ? null : formatted.slice(0, -1));
+            });
+            rows.push([company.corp_name, csvId(company.stock_code), csvId(company.corp_code), String(point.year), String(point.quarter),
+                basis.value === 'quarter' ? '개별 분기' : '누적', props.scope, periodKey(point, basis.value), point.currency,
+                statusLabels[point.status], point.quarter === 4 ? (point.source ? (basis.value === 'quarter' ? '연간-3분기 산출' : '연간 원본') : '출처 확인 불가') : 'DART', ...values]);
+        }
+        downloadCsv(props.comparison ? 'quarterly-comparison' : 'quarterly-trends', rows);
+        exportError.value = '';
+    } catch { exportError.value = 'CSV 파일을 만들지 못했습니다.'; }
+}
 </script>
 
 <template>
     <section class="panel trends-panel" aria-labelledby="quarterly-title">
         <div class="panel-heading"><div><h2 id="quarterly-title">{{ comparison ? '분기 재무 추이 비교' : '분기 재무 추이' }}</h2><p>최근 3개 사업연도 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div></div>
         <div class="control-grid"><label>실적 기준<select v-model="basis"><option value="quarter">개별 분기</option><option value="cumulative">누적</option></select></label><label>표시 지표<select v-model="selectedMetric"><option v-for="item in definitions" :key="item[0]" :value="item[0]">{{ item[1] }}</option></select></label></div>
-        <p class="compare-hint">4분기 개별 실적은 연간과 3분기 누적의 차이이며, 4분기 누적은 연간 원본입니다. ROE·ROA는 누적 기준이며 연율화하지 않습니다. 부채·유동비율은 분기 말 기준입니다. 분기 CSV는 추후 지원합니다.</p>
+        <p class="compare-hint">4분기 개별 실적은 연간과 3분기 누적의 차이이며, 4분기 누적은 연간 원본입니다. ROE·ROA는 누적 기준이며 연율화하지 않습니다. 부채·유동비율은 분기 말 기준입니다.</p>
+        <button type="button" class="compare-button secondary" :disabled="loading || !hasExport" @click="exportQuarterly">분기 CSV 다운로드</button><p v-if="exportError" role="alert">{{ exportError }}</p>
         <p v-if="comparison && companies.length < 2" class="financial-message">비교할 기업을 2개 이상 선택해 주세요.</p>
         <p v-if="loading" role="status" class="financial-message">분기 자료를 불러오는 중입니다.</p>
         <p v-if="failures.length" role="alert" class="financial-message">{{ failures.join(', ') }} 조회 실패 <button class="retry-button" @click="attempt++">다시 시도</button></p>
