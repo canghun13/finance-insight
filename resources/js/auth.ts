@@ -6,7 +6,9 @@ export class AuthError extends Error {
     constructor(public status: number, message: string, public errors: FieldErrors = {}) { super(message); }
 }
 
-export function authUrl(base: string, endpoint: 'me' | 'login' | 'register' | 'logout'): URL {
+export type AuthEndpoint = 'me' | 'login' | 'register' | 'logout' | 'account' | 'account/password' | 'account/delete';
+export function authUrl(base: string, endpoint: AuthEndpoint): URL {
+    if (endpoint === 'account/delete') endpoint = 'account';
     return new URL(`api/${endpoint}`, base);
 }
 
@@ -19,7 +21,7 @@ export function errorMessage(status: number): string {
 }
 
 export function createAuthClient(base: string, readToken: () => string, writeToken: (token: string) => void, request: typeof fetch = fetch) {
-    return async (endpoint: 'me' | 'login' | 'register' | 'logout', body?: Record<string, string>, acceptToken: () => boolean = () => true): Promise<AuthPayload> => {
+    return async (endpoint: AuthEndpoint, body?: Record<string, string>, acceptToken: () => boolean = () => true): Promise<AuthPayload> => {
         const headers: Record<string, string> = { Accept: 'application/json' };
         if (endpoint !== 'me') {
             headers['Content-Type'] = 'application/json';
@@ -27,13 +29,14 @@ export function createAuthClient(base: string, readToken: () => string, writeTok
         }
         let response: Response;
         try {
-            response = await request(authUrl(base, endpoint), { method: endpoint === 'me' ? 'GET' : 'POST', headers, credentials: 'same-origin', cache: 'no-store', ...(body ? { body: JSON.stringify(body) } : {}) });
+            const method = endpoint === 'me' ? 'GET' : endpoint === 'account' ? 'PATCH' : endpoint === 'account/password' ? 'PUT' : endpoint === 'account/delete' ? 'DELETE' : 'POST';
+            response = await request(authUrl(base, endpoint), { method, headers, credentials: 'same-origin', cache: 'no-store', ...(body ? { body: JSON.stringify(body) } : {}) });
         } catch {
             throw new AuthError(0, '네트워크 연결을 확인한 후 다시 시도해 주세요.');
         }
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new AuthError(response.status, errorMessage(response.status), data.errors ?? {});
         if (acceptToken() && typeof data.csrf_token === 'string' && data.csrf_token) writeToken(data.csrf_token);
+        if (!response.ok) throw new AuthError(response.status, errorMessage(response.status), data.errors ?? {});
         return data as AuthPayload;
     };
 }

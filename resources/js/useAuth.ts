@@ -31,6 +31,7 @@ export function useAuth() {
     }
     async function submit(mode: 'login' | 'register', data: Record<string, string>) {
         if (pendingRefresh) await pendingRefresh;
+        if (changing) throw new AuthError(0, '다른 요청이 진행 중입니다.');
         changing = true; ++generation;
         try {
             const result = await request(mode, data);
@@ -40,6 +41,7 @@ export function useAuth() {
     }
     async function logout() {
         if (pendingRefresh) await pendingRefresh;
+        if (changing) return;
         changing = true; ++generation;
         try { await request('logout'); user.value = null; notice.value = ''; }
         catch (error) {
@@ -47,8 +49,21 @@ export function useAuth() {
             notice.value = error instanceof AuthError ? error.message : '로그아웃하지 못했습니다.';
         } finally { changing = false; checking.value = false; }
     }
+    async function account(endpoint: 'account' | 'account/password' | 'account/delete', data: Record<string, string>) {
+        if (pendingRefresh) await pendingRefresh;
+        if (changing) throw new AuthError(0, '다른 요청이 진행 중입니다.');
+        changing = true; ++generation;
+        try {
+            const result = await request(endpoint, data);
+            user.value = endpoint === 'account/delete' ? null : result.user ?? null;
+            notice.value = '';
+        } catch (error) {
+            if (error instanceof AuthError && error.status === 401) { user.value = null; notice.value = error.message; }
+            throw error;
+        } finally { changing = false; checking.value = false; }
+    }
     const onVisibility = () => { if (document.visibilityState === 'visible') void refresh(); };
     onMounted(() => { void refresh(); document.addEventListener('visibilitychange', onVisibility); });
     onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibility));
-    return { user, checking, notice, submit, logout, refresh };
+    return { user, checking, notice, submit, logout, refresh, account };
 }

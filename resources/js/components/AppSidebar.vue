@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AppIcon, { type IconName } from './AppIcon.vue';
-type View = 'dashboard' | 'compare' | 'disclosures' | 'watchlist' | 'companies' | 'screener';
+type View = 'dashboard' | 'compare' | 'disclosures' | 'watchlist' | 'companies' | 'screener' | 'account';
 defineProps<{ open: boolean; view: View }>();
 defineEmits<{ close: []; navigate: [view: View] }>();
 const items: { label: string; icon: IconName; view?: View }[] = [
