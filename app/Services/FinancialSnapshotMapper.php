@@ -32,6 +32,11 @@ final class FinancialSnapshotMapper
             $current = is_string($row['thstrm_amount'] ?? null) ? FinancialInteger::amount($row['thstrm_amount']) : null;
             $previous = is_string($row['frmtrm_amount'] ?? null) ? FinancialInteger::amount($row['frmtrm_amount']) : null;
             $accounts[$name] = ['current' => $current, 'previous' => $previous];
+            if ($report === '11011') {
+                $periodAccounts[$name] = ['statement' => $definition[1],
+                    'thstrm_dt' => is_string($row['thstrm_dt'] ?? null) ? $row['thstrm_dt'] : null,
+                    'frmtrm_dt' => is_string($row['frmtrm_dt'] ?? null) ? $row['frmtrm_dt'] : null];
+            }
             if ($report !== '11011') {
                 $fields = $definition[1] === 'BS'
                     ? ['period_end' => 'thstrm_amount', 'previous_year_end' => 'frmtrm_amount']
@@ -88,7 +93,7 @@ final class FinancialSnapshotMapper
             if ($integer !== null && (strlen(ltrim($integer, '-')) > 18)) $integer = null;
             $amounts[$name] = $integer === null ? null : (int) $integer;
         }
-        return ['valid' => ! $invalid, 'complete' => $complete, 'accounts' => $accounts, 'currency' => count($currencies) === 1 ? array_key_first($currencies) : null,
+        return ['valid' => ! $invalid, 'complete' => $complete, 'accounts' => $accounts, 'period_accounts' => $periodAccounts, 'currency' => count($currencies) === 1 ? array_key_first($currencies) : null,
             'receipt' => count($receipts) === 1 ? array_key_first($receipts) : null, 'ratios' => $metrics, 'amounts' => $amounts];
     }
 }

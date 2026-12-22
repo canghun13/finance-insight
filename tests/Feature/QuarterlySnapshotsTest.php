@@ -49,7 +49,8 @@ class QuarterlySnapshotsTest extends TestCase
         $this->assertSame('2024.07.01 ~ 2025.06.30', $accounts['assets']['thstrm_dt']);
         $this->assertNull($snapshot->roe);
         $this->assertNull($snapshot->revenue);
-        $this->assertNull(DB::table('financial_snapshots')->where('report', '11011')->value('period_accounts'));
+        $annual = json_decode(DB::table('financial_snapshots')->where('report', '11011')->value('period_accounts'), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('2024.07.01 ~ 2025.06.30', $annual['revenue']['thstrm_dt']);
     }
 
     public function test_resume_rejects_other_period_options_and_invalid_report(): void
@@ -97,5 +98,43 @@ class QuarterlySnapshotsTest extends TestCase
     {
         $id = DB::table('financial_sync_runs')->insertGetId(['year' => 2025, 'status' => 'interrupted', 'created_at' => now(), 'updated_at' => now()]);
         $this->assertSame('11011', DB::table('financial_sync_runs')->where('id', $id)->value('report'));
+    }
+
+    public function test_collection_rebuilds_fourth_quarter_for_changed_annual_and_third_quarter_only_in_matching_scope_and_year(): void
+    {
+        $annualAmount = '1000'; $quarterAmount = '700'; $badPeriod = false;
+        Http::fake(function ($request) use (&$annualAmount, &$quarterAmount, &$badPeriod) {
+            $report = $request['reprt_code'];
+            $rows = $this->rows($report);
+            foreach ($rows as &$row) {
+                $row['thstrm_amount'] = $report === '11011' ? $annualAmount : '200';
+                $row['frmtrm_amount'] = '800';
+                $row['thstrm_add_amount'] = $quarterAmount;
+                $row['frmtrm_add_amount'] = '600';
+                if ($report === '11014') {
+                    $row['thstrm_dt'] = $badPeriod ? '2024.07.01 ~ 2025.02.28' : '2024.07.01 ~ 2025.03.31';
+                    $row['frmtrm_dt'] = '2023.07.01 ~ 2024.03.31';
+                }
+            }
+            return Http::response(['status' => '000', 'list' => $rows]);
+        });
+        $company = Company::where('corp_code', '00000001')->firstOrFail();
+        foreach ([[2024, 'CFS'], [2025, 'OFS']] as [$year, $scope]) {
+            DB::table('financial_snapshots')->insert(['company_id' => $company->id, 'year' => $year, 'report' => '11011', 'scope' => $scope, 'accounts' => '{}', 'period_metrics' => 'untouched', 'collected_at' => now()]);
+        }
+        $run = fn ($report) => $this->artisan('dart:sync-financials', ['--year' => ['2025'], '--report' => $report, '--corp-code' => '00000001'])->assertSuccessful();
+        $read = fn () => json_decode(DB::table('financial_snapshots')->where(['company_id' => $company->id, 'year' => 2025, 'report' => '11011', 'scope' => 'CFS'])->value('period_metrics'), true);
+        $run('11011'); $run('11014');
+        $this->assertSame(\App\Services\FinancialInteger::amount('300'), $read()['amounts']['revenue']['current_scaled_1e30']);
+        $annualAmount = '1200'; $run('11011');
+        $this->assertSame(\App\Services\FinancialInteger::amount('500'), $read()['amounts']['revenue']['current_scaled_1e30']);
+        $quarterAmount = '800'; $run('11014');
+        $this->assertSame(\App\Services\FinancialInteger::amount('400'), $read()['amounts']['revenue']['current_scaled_1e30']);
+        $run('11014');
+        $this->assertSame(\App\Services\FinancialInteger::amount('400'), $read()['amounts']['revenue']['current_scaled_1e30']);
+        $badPeriod = true; $run('11014');
+        $this->assertNull($read()['amounts']['revenue']['current_scaled_1e30']);
+        $this->assertSame('untouched', DB::table('financial_snapshots')->where(['company_id' => $company->id, 'year' => 2024, 'scope' => 'CFS'])->value('period_metrics'));
+        $this->assertSame('untouched', DB::table('financial_snapshots')->where(['company_id' => $company->id, 'year' => 2025, 'scope' => 'OFS'])->value('period_metrics'));
     }
 }

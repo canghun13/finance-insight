@@ -4,6 +4,8 @@ namespace App\Console\Commands;
 
 use App\Models\Company;
 use App\Services\FinancialSnapshotMapper;
+use App\Services\QuarterlyMetrics;
+use App\Services\RebuildFourthQuarter;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -145,7 +147,11 @@ class SyncFinancialSnapshots extends Command
                             continue;
                         }
                         if (! $existing || $snapshot['complete'] || ! $existing->complete) {
-                            DB::table('financial_snapshots')->updateOrInsert($where, ['currency' => $snapshot['currency'], 'receipt' => $snapshot['receipt'], 'accounts' => json_encode($snapshot['accounts'], JSON_THROW_ON_ERROR), 'period_accounts' => $run->report === '11011' ? null : json_encode($snapshot['period_accounts'], JSON_THROW_ON_ERROR), 'complete' => $snapshot['complete'], 'calculation_version' => 1, 'collected_at' => now(), 'updated_at' => now(), 'created_at' => $existing->created_at ?? now()] + $snapshot['amounts'] + $snapshot['ratios']);
+                            $periodMetrics = $run->report === '11011' ? null : json_encode(['version' => QuarterlyMetrics::VERSION, 'source' => 'dart', 'metrics' => (new QuarterlyMetrics)->calculate($snapshot['period_accounts'], $snapshot['currency'], $run->report)], JSON_THROW_ON_ERROR);
+                            DB::table('financial_snapshots')->updateOrInsert($where, ['currency' => $snapshot['currency'], 'receipt' => $snapshot['receipt'], 'accounts' => json_encode($snapshot['accounts'], JSON_THROW_ON_ERROR), 'period_accounts' => json_encode($snapshot['period_accounts'], JSON_THROW_ON_ERROR), 'period_metrics' => $periodMetrics, 'complete' => $snapshot['complete'], 'calculation_version' => 1, 'collected_at' => now(), 'updated_at' => now(), 'created_at' => $existing->created_at ?? now()] + $snapshot['amounts'] + $snapshot['ratios']);
+                            if (in_array($run->report, ['11011', '11014'], true)) {
+                                (new RebuildFourthQuarter)->update($company->id, $run->year, $scope);
+                            }
                         }
                         if ($snapshot['complete']) $run->success++;
                         else {
