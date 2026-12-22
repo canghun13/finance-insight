@@ -16,5 +16,6 @@ final class RebuildFourthQuarter
         DB::table('financial_snapshots')->where('id', $annual->id)->update([
             'period_metrics' => $result === null ? null : json_encode($result, JSON_THROW_ON_ERROR),
         ]);
+        (new QuarterlyScreenerIndex)->update($companyId, $year, $scope, '11011');
     }
 }

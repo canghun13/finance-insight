@@ -6,6 +6,7 @@ use App\Models\Company;
 use App\Services\FinancialSnapshotMapper;
 use App\Services\QuarterlyMetrics;
 use App\Services\RebuildFourthQuarter;
+use App\Services\QuarterlyScreenerIndex;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -171,6 +172,7 @@ class SyncFinancialSnapshots extends Command
                                 }
                             }
                         }
+                        if ($run->report !== '11011') (new QuarterlyScreenerIndex)->update($company->id, $run->year, $scope, $run->report);
                         if ($snapshot['complete']) $run->success++;
                         else {
                             DB::table('financial_sync_failures')->updateOrInsert(['run_id' => $run->id, 'company_id' => $company->id, 'scope' => $scope], ['reason' => 'incomplete', 'created_at' => now(), 'updated_at' => now()]);

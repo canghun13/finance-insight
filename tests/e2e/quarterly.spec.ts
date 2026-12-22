@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { readFile } from 'node:fs/promises';
 
 test('분기 재무 추이에서 기간 기준을 전환한다', async ({ page }) => {
     await page.route('**/api/companies/*/quarterly-trends?*', route => route.fulfill({ json: {
@@ -12,7 +13,14 @@ test('분기 재무 추이에서 기간 기준을 전환한다', async ({ page }
     await expect(page.getByRole('heading', { name: '분기 재무 추이', exact: true })).toBeVisible();
     await expect(page.getByRole('table', { name: /회계기간과 원문 금액/ })).toContainText('9,007,199,254,740,993');
     await page.getByLabel('실적 기준').selectOption('cumulative');
-    await expect(page.getByText('분기 CSV는 추후 지원합니다.', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: '분기 CSV 다운로드' })).toBeEnabled();
+    const pendingDownload = page.waitForEvent('download');
+    await page.getByRole('button', { name: '분기 CSV 다운로드' }).click();
+    const download = await pendingDownload;
+    expect(download.suggestedFilename()).toBe('quarterly-trends.csv');
+    const bytes = await readFile(await download.path());
+    expect(bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))).toBe(true);
+    expect(bytes.toString('utf8')).toContain("'9007199254740993");
     await expect(page.getByRole('button', { name: '재무 추이 CSV 다운로드' })).toHaveCount(0);
 });
 
@@ -23,7 +31,7 @@ test('분기 기업 비교는 두 기업 선택을 안내한다', async ({ page,
     await page.getByRole('button', { name: '분기', exact: true }).click();
     await expect(page.getByRole('heading', { name: '분기 재무 추이 비교' })).toBeVisible();
     await expect(page.getByText('비교할 기업을 2개 이상 선택해 주세요.')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'CSV 다운로드' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'CSV 다운로드', exact: true })).toHaveCount(0);
 });
 
 test('기업별 기간·통화가 다르면 차트 제외와 표 원문을 유지한다', async ({ page, isMobile }) => {
@@ -64,7 +72,7 @@ test('기업별 기간·통화가 다르면 차트 제외와 표 원문을 유�
     await expect(table).toContainText('미수집');
     await page.getByLabel('실적 기준').selectOption('cumulative');
     await expect(table).toContainText('10,000,000,000,000,000');
-    await expect(page.getByRole('button', { name: 'CSV 다운로드' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'CSV 다운로드', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: '연간', exact: true }).click();
     await expect(page.getByRole('heading', { name: '주요 재무지표 비교' })).toBeVisible();
     await expect(page.getByRole('button', { name: '비교하기' })).toBeVisible();

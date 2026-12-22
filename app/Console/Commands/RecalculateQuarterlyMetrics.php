@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Services\QuarterlyMetrics;
 use App\Services\RebuildFourthQuarter;
 use App\Services\FourthQuarterMetrics;
+use App\Services\QuarterlyScreenerIndex;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -50,6 +51,7 @@ class RecalculateQuarterlyMetrics extends Command
                         }
                     }
                     if (in_array($row->report, ['11011', '11014'], true)) (new RebuildFourthQuarter)->update($row->company_id, $row->year, $row->scope);
+                    if ($row->report !== '11011') (new QuarterlyScreenerIndex)->update($row->company_id, $row->year, $row->scope, $row->report);
                 });
             }
             $count++;
