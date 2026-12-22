@@ -14,9 +14,9 @@ class VerifySessionPassword
         $guard = Auth::guard();
         // A real session login always has the guard's session key. This also
         // allows Laravel's actingAs() test helper, which sets the guard directly.
-        if ($request->session()->has($guard->getName())) {
+        if ($request->user()->is_suspended || $request->session()->has($guard->getName())) {
             $stored = $request->session()->get('auth_password_hash');
-            if (! is_string($stored) || ! hash_equals($request->user()->getAuthPassword(), $stored)) {
+            if ($request->user()->is_suspended || (int) $request->session()->get('auth_session_version', 0) !== $request->user()->session_version || ! is_string($stored) || ! hash_equals($request->user()->getAuthPassword(), $stored)) {
                 $guard->logout();
                 $request->session()->invalidate();
                 $request->session()->regenerateToken();
