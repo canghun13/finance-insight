@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\AccountController;
+use App\Http\Middleware\VerifySessionPassword;
 use App\Http\Controllers\WatchlistController;
 use App\Http\Controllers\WatchlistDisclosureController;
 use App\Http\Middleware\PreventAuthCaching;
@@ -13,9 +15,12 @@ Route::get('/', function () {
 Route::prefix('api')->middleware(PreventAuthCaching::class)->group(function () {
     Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:register');
     Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
-    Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth');
-    Route::get('/me', [AuthController::class, 'me'])->middleware('auth');
-    Route::middleware('auth')->group(function () {
+    Route::middleware(['auth', VerifySessionPassword::class])->group(function () {
+        Route::post('/logout', [AuthController::class, 'logout']);
+        Route::get('/me', [AuthController::class, 'me']);
+        Route::patch('/account', [AccountController::class, 'update'])->middleware('throttle:account');
+        Route::put('/account/password', [AccountController::class, 'password'])->middleware('throttle:account');
+        Route::delete('/account', [AccountController::class, 'destroy'])->middleware('throttle:account');
         Route::get('/watchlist', [WatchlistController::class, 'index']);
         Route::post('/watchlist/{corp_code}', [WatchlistController::class, 'store'])->where('corp_code', '[0-9]{8}');
         Route::delete('/watchlist/{corp_code}', [WatchlistController::class, 'destroy'])->where('corp_code', '[0-9]{8}');

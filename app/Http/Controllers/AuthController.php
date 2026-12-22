@@ -38,6 +38,7 @@ class AuthController extends Controller
         Auth::login($user);
         $request->session()->regenerate();
         $request->session()->regenerateToken();
+        $request->session()->put('auth_password_hash', $user->getAuthPassword());
 
         return $this->userResponse($request, 201);
     }
@@ -56,6 +57,7 @@ class AuthController extends Controller
 
         $request->session()->regenerate();
         $request->session()->regenerateToken();
+        $request->session()->put('auth_password_hash', $request->user()->getAuthPassword());
 
         return $this->userResponse($request);
     }
