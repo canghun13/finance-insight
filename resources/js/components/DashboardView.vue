@@ -6,6 +6,7 @@ import { buildTrendPoints, type TrendYear } from '../financialTrends';
 import { csvId, csvNumber, downloadCsv } from '../csvExport';
 import MetricCard from './MetricCard.vue';
 import FinancialChart from './FinancialChart.vue';
+import QuarterlyPanel from './QuarterlyPanel.vue';
 import FinancialRatios from './FinancialRatios.vue';
 import RecentDisclosures from './RecentDisclosures.vue';
 
@@ -26,6 +27,7 @@ const profileLoading = ref(false), financeLoading = ref(false);
 const profileError = ref(''), financeError = ref('');
 const profileAttempt = ref(0), financeAttempt = ref(0);
 const trendAttempt = ref(0), trends = ref<TrendYear[] | null>(null), trendLoading = ref(false), trendError = ref('');
+const trendMode = ref<'annual' | 'quarter'>('annual');
 const currentTab = ref('BS');
 const exportError = ref('');
 function exportStatements() {
@@ -183,7 +185,7 @@ function website(url: string | null | undefined): string | null {
             <div class="section-heading"><div><h2>주요 재무지표</h2><p>명확히 식별되는 계정만 표시합니다. {{ quarterly ? '분·반기 손익은 누적 기준입니다.' : '' }}</p></div><span class="section-meta">{{ scope === 'CFS' ? '연결' : '별도' }} · {{ year }}년</span></div>
             <section class="metrics-grid" aria-label="주요 재무지표"><MetricCard v-for="item in metrics" :key="item.label" v-bind="item" :description="item.label === '영업이익률' ? '영업이익 ÷ 매출액' : '공시 원문 통화 기준'" /></section>
             <FinancialRatios :corp-code="selectedCompany.corp_code" :year="year" :scope="scope" :report="report" :financials="financials" :finance-loading="financeLoading" :trend-loading="trendLoading" />
-            <section class="panel trends-panel" aria-labelledby="trends-title"><button type="button" class="compare-button secondary" :disabled="trendLoading || !hasTrend" @click="exportTrends">재무 추이 CSV 다운로드</button><div class="panel-heading"><div><h2 id="trends-title">연간 재무 추이</h2><p>최근 5개 사업연도 · 사업보고서 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div><span class="subtle-badge">Open DART</span></div>
+            <div class="statement-tabs" aria-label="재무 추이 기간"><button type="button" :class="{ active: trendMode === 'annual' }" :aria-pressed="trendMode === 'annual'" @click="trendMode = 'annual'">연간</button><button type="button" :class="{ active: trendMode === 'quarter' }" :aria-pressed="trendMode === 'quarter'" @click="trendMode = 'quarter'">분기</button></div><QuarterlyPanel v-if="trendMode === 'quarter'" :companies="[selectedCompany]" :scope="scope" /><section v-else class="panel trends-panel" aria-labelledby="trends-title"><button type="button" class="compare-button secondary" :disabled="trendLoading || !hasTrend" @click="exportTrends">재무 추이 CSV 다운로드</button><div class="panel-heading"><div><h2 id="trends-title">연간 재무 추이</h2><p>최근 5개 사업연도 · 사업보고서 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div><span class="subtle-badge">Open DART</span></div>
                 <p v-if="trendLoading" class="financial-message" role="status">연간 재무 추이를 불러오는 중입니다.</p>
                 <p v-else-if="trendError" class="financial-message" role="alert">{{ trendError }} <button type="button" class="retry-button" @click="trendAttempt++">다시 시도</button></p>
                 <p v-else-if="!hasTrend" class="financial-message" role="status">표시할 연간 재무 추이가 없습니다. 공시되지 않았거나 식별 가능한 자료가 없을 수 있습니다.</p>

@@ -152,6 +152,24 @@ class SyncFinancialSnapshots extends Command
                             if (in_array($run->report, ['11011', '11014'], true)) {
                                 (new RebuildFourthQuarter)->update($company->id, $run->year, $scope);
                             }
+                        } elseif ($run->report !== '11011') {
+                            // The new response is incomplete: preserve its complete predecessor
+                            // and repair only missing or older derived metrics from stored data.
+                            $storedMetrics = is_string($existing->period_metrics) ? json_decode($existing->period_metrics, true) : null;
+                            $needsMetrics = $existing->period_metrics === null
+                                || (is_array($storedMetrics) && is_int($storedMetrics['version'] ?? null)
+                                    && $storedMetrics['version'] >= 0 && $storedMetrics['version'] < QuarterlyMetrics::VERSION);
+                            $storedAccounts = is_string($existing->period_accounts) ? json_decode($existing->period_accounts, true) : null;
+                            if ($needsMetrics && is_array($storedAccounts) && $storedAccounts !== [] && is_string($existing->currency) && trim($existing->currency) !== '') {
+                                $calculated = (new QuarterlyMetrics)->calculate($storedAccounts, $existing->currency, $run->report);
+                                if ($calculated['quarter'] !== [] && $calculated['cumulative'] !== [] && $calculated['balance'] !== []) {
+                                    DB::table('financial_snapshots')->where('id', $existing->id)
+                                        ->where('period_accounts', $existing->period_accounts)
+                                        ->where('currency', $existing->currency)
+                                        ->where('period_metrics', $existing->period_metrics)
+                                        ->update(['period_metrics' => json_encode(['version' => QuarterlyMetrics::VERSION, 'source' => 'dart', 'metrics' => $calculated], JSON_THROW_ON_ERROR)]);
+                                }
+                            }
                         }
                         if ($snapshot['complete']) $run->success++;
                         else {
