@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\FinancialSortKey;
+use App\Services\FinancialSortKeyContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -16,14 +16,15 @@ class QuarterlyScreenerController extends Controller
     public function index(Request $request) { return $this->respond($request, false); }
     public function export(Request $request) { return $this->respond($request, true); }
 
-    private function ratioKey(string $value): ?string
+    private function ratioKey(string $value, FinancialSortKeyContext $keys): ?string
     {
         if (! preg_match('/\A(-?)(\d{1,129})(?:\.(\d{1,2}))?\z/', $value, $m)) return null;
-        return FinancialSortKey::fromScaled($m[1].$m[2].str_pad($m[3] ?? '', 2, '0'));
+        return $keys->scaled($m[1].$m[2].str_pad($m[3] ?? '', 2, '0'));
     }
 
     private function respond(Request $request, bool $export)
     {
+        $keys = new FinancialSortKeyContext();
         $fields = [...self::AMOUNTS, ...self::RATIOS];
         $rules = ['year' => ['required', 'integer', 'min:2015', 'max:'.now()->year],
             'quarter' => ['required', 'integer', 'between:1,4'], 'basis' => ['required', 'in:quarter,cumulative'],
@@ -49,7 +50,7 @@ class QuarterlyScreenerController extends Controller
             foreach (['min' => '>=', 'max' => '<='] as $suffix => $operator) {
                 $name = $field.'_'.$suffix;
                 if (! isset($p[$name])) continue;
-                $key = in_array($field, self::AMOUNTS, true) ? FinancialSortKey::fromAmount($p[$name]) : $this->ratioKey($p[$name]);
+                $key = in_array($field, self::AMOUNTS, true) ? $keys->amount($p[$name]) : $this->ratioKey($p[$name], $keys);
                 if ($key === null) throw ValidationException::withMessages([$name => '숫자 범위를 확인해 주세요.']);
                 if (in_array($field, self::AMOUNTS, true)) $amountUsed = true;
                 $bounds[$suffix] = $key;
@@ -66,7 +67,7 @@ class QuarterlyScreenerController extends Controller
         foreach ($fields as $field) $columns[] = 'qsv.'.$field.'_value as '.$field;
         if ($export) {
             if (! (clone $query)->exists()) throw ValidationException::withMessages(['export' => '다운로드할 자료가 없습니다.']);
-            return response()->streamDownload(function () use ($query, $columns, $p, $fields) {
+            return response()->streamDownload(function () use ($query, $columns, $p, $fields, $keys) {
                 $out = fopen('php://output', 'wb'); fwrite($out, "\xEF\xBB\xBF");
                 fputcsv($out, ['기업명', '종목코드', '고유번호', '사업연도', '분기', '실적 기준', '재무제표', '통화', '기간 시작', '기간 종료', '상태', '출처', ...array_map(fn ($field) => in_array($field, self::RATIOS, true) ? $field.'(%)' : $field, $fields)], ',', '"', '', "\r\n");
                 foreach ($query->select($columns)->cursor() as $row) {

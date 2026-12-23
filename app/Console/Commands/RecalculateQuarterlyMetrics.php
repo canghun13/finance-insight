@@ -26,6 +26,8 @@ class RecalculateQuarterlyMetrics extends Command
         $lock = fopen(storage_path('framework/cache/dart-financial-screener.lock'), 'c');
         if (! $lock || ! flock($lock, LOCK_EX | LOCK_NB)) { $this->error('수집 잠금을 획득하지 못했습니다.'); return self::FAILURE; }
         try {
+        $formatGuard = new \App\Services\FinancialSortKeyContext();
+        unset($formatGuard);
         $query = DB::table('financial_snapshots as fs')->join('companies as c', 'c.id', '=', 'fs.company_id')
             ->whereIn('fs.report', ['11011', '11013', '11012', '11014']);
         if ($year !== null) $query->where('fs.year', (int) $year);

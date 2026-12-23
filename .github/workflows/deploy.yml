@@ -101,6 +101,11 @@ jobs:
               cd /home/canghun13/finance-insight
 
               git fetch origin main
+              # Refuse targets that predate the version-aware sort-key guard.
+              # Manual deployments and older workflow versions require separate controls.
+              git cat-file -e ${{ github.sha }}:app/Services/FinancialSortKeyContext.php
+              git grep -q FinancialSortKeyContext ${{ github.sha }} -- app/Http/Controllers/QuarterlyScreenerController.php
+              git grep -q FinancialSortKeyContext ${{ github.sha }} -- app/Services/QuarterlyScreenerIndex.php
               git merge --ff-only ${{ github.sha }}
               test "$(git rev-parse HEAD)" = "${{ github.sha }}"
               composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
