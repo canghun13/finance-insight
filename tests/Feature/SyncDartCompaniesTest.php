@@ -81,6 +81,14 @@ class SyncDartCompaniesTest extends TestCase
         $this->assertDatabaseMissing('companies', ['corp_code' => '00000005']);
     }
 
+    public function test_stock_code_change_clears_stale_krx_listing_status(): void
+    {
+        $company = Company::create(['corp_code' => '00000001', 'stock_code' => '005930', 'corp_name' => 'Existing', 'modify_date' => '2025-01-01', 'is_active' => true, 'is_krx_listed' => true, 'krx_market' => 'KOSPI']);
+        $this->respondWithXml('<result>'.$this->row('00000001', '0159M0', 'Updated').'</result>');
+        $this->artisan('dart:sync-companies')->assertSuccessful();
+        $this->assertDatabaseHas('companies', ['id' => $company->id, 'stock_code' => '0159M0', 'is_krx_listed' => false, 'krx_market' => null]);
+    }
+
     public function test_invalid_stock_codes_report_the_reason_and_roll_back_changes(): void
     {
         Company::create(['corp_code' => '99999999', 'stock_code' => '000001', 'corp_name' => 'Existing', 'modify_date' => '2025-01-01', 'is_active' => true]);
