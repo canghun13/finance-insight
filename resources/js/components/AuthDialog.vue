@@ -2,6 +2,7 @@
 import { nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { AuthError, type FieldErrors } from '../auth';
 import { createBackdropClickGuard } from '../backdropClick';
+import AppIcon from './AppIcon.vue';
 
 const props = defineProps<{ initialMode: 'login' | 'register'; submit: (mode: 'login' | 'register', data: Record<string, string>) => Promise<void> }>();
 const emit = defineEmits<{ close: [] }>();
@@ -47,7 +48,7 @@ async function submit() {
 
 <template>
     <dialog ref="dialog" class="auth-dialog" aria-labelledby="auth-title" @cancel.prevent="!pending && emit('close')" @pointerdown="onPointerDown" @pointercancel="backdrop.cancel" @click="onDialogClick">
-        <div class="auth-dialog-top"><div class="auth-brand"><span>FI</span> FINANCE INSIGHT</div><button type="button" class="auth-close" aria-label="닫기" :disabled="pending" @click="emit('close')">×</button></div>
+        <div class="auth-dialog-top"><div class="auth-brand"><span>FI</span> FINANCE INSIGHT</div><button type="button" class="auth-close" aria-label="닫기" :disabled="pending" @click="emit('close')"><AppIcon name="close" :size="20" /></button></div>
         <div class="auth-intro"><span class="auth-kicker">{{ mode === 'login' ? 'WELCOME BACK' : 'GET STARTED' }}</span><h2 id="auth-title">{{ mode === 'login' ? '다시 만나서 반갑습니다' : '더 나은 투자 판단의 시작' }}</h2><p>{{ mode === 'login' ? '로그인하고 나만의 투자 인사이트를 이어가세요.' : '계정을 만들고 Finance Insight와 함께하세요.' }}</p></div>
         <form class="auth-form" novalidate @submit.prevent="submit">
             <label v-if="mode === 'register'" for="auth-name">이름<input id="auth-name" v-model="name" autocomplete="name" maxlength="255" :aria-invalid="!!errors.name" :aria-describedby="errors.name ? 'name-error' : undefined" required><span v-if="errors.name" id="name-error" class="auth-field-error">{{ errors.name[0] }}</span></label>

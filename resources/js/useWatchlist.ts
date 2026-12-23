@@ -48,7 +48,18 @@ export function useWatchlist(user: Ref<AuthUser | null>, refreshAuth: () => Prom
         pending.value = [...pending.value, company.corp_code]; error.value = '';
         try {
             await request(`/${encodeURIComponent(company.corp_code)}`, remove ? 'DELETE' : 'POST');
-            if (user.value?.id === identity && session === sessionGeneration) await reload();
+            if (user.value?.id === identity && session === sessionGeneration) {
+                if (remove) {
+                    companies.value = companies.value.filter(
+                        c => c.corp_code !== company.corp_code
+                    );
+                } else if (!companies.value.some(c => c.corp_code === company.corp_code)) {
+                    companies.value = [
+                        ...companies.value,
+                        { ...company, is_active: true },
+                    ].sort((a, b) => a.corp_name.localeCompare(b.corp_name, 'ko'));
+                }
+            }
         } catch (e) {
             if (user.value?.id === identity && session === sessionGeneration) error.value = e instanceof Error ? e.message : '요청을 처리하지 못했습니다.';
         } finally {

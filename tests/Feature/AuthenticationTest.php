@@ -79,6 +79,21 @@ class AuthenticationTest extends TestCase
         $this->getJson('/api/companies/search?q=example')->assertOk();
     }
 
+    public function test_session_endpoint_returns_guest_without_weakening_protected_me(): void
+    {
+        $this->getJson('/api/session')->assertOk()->assertJsonPath('user', null)
+            ->assertJsonStructure(['csrf_token'])->assertHeader('Cache-Control', 'no-store, private');
+        $this->getJson('/api/me')->assertUnauthorized();
+
+        $user = User::factory()->create();
+        $this->actingAs($user)->getJson('/api/session')->assertOk()->assertJsonPath('user.id', $user->id)
+            ->assertJsonMissingPath('user.password');
+        $user->is_suspended = true;
+        $user->save();
+        $this->getJson('/api/session')->assertUnauthorized();
+        $this->assertGuest();
+    }
+
     public function test_login_limits_normalized_account_across_ips(): void
     {
         for ($i = 1; $i <= 5; $i++) {

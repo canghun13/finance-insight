@@ -20,7 +20,7 @@ export function useAuth() {
     }
     async function check() {
         const current = ++generation;
-        try { const result = await request('me', undefined, () => current === generation); if (current === generation) user.value = result.user ?? null; }
+        try { const result = await request('session', undefined, () => current === generation); if (current === generation) user.value = result.user ?? null; }
         catch (error) {
             if (current !== generation) return;
             if (error instanceof AuthError && error.status === 401) {

@@ -13,6 +13,17 @@ test('authentication URLs preserve the deployment prefix', () => {
     }
 });
 
+test('guest session lookup is a same-origin GET and does not use a CSRF request header', async () => {
+    const client = createAuthClient('https://example.test/sub/', () => 'token', () => {}, async (url, options) => {
+        assert.equal(url.pathname, '/sub/api/session');
+        assert.equal(options.method, 'GET');
+        assert.equal(options.credentials, 'same-origin');
+        assert.equal(options.headers['X-CSRF-TOKEN'], undefined);
+        return new Response(JSON.stringify({ user: null }));
+    });
+    assert.equal((await client('session')).user, null);
+});
+
 test('POST requests use and replace the CSRF token without relying on a shared cookie', async () => {
     let token = 'before';
     const client = createAuthClient('https://example.test/sub/', () => token, value => { token = value; }, async (url, options) => {

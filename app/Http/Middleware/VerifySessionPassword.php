@@ -11,6 +11,9 @@ class VerifySessionPassword
 {
     public function handle(Request $request, Closure $next): Response
     {
+        if (! $request->user()) {
+            return $next($request);
+        }
         $guard = Auth::guard();
         // A real session login always has the guard's session key. This also
         // allows Laravel's actingAs() test helper, which sets the guard directly.

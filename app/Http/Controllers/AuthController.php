@@ -79,6 +79,13 @@ class AuthController extends Controller
         return $this->userResponse($request);
     }
 
+    public function session(Request $request): JsonResponse
+    {
+        return $request->user()
+            ? $this->userResponse($request)
+            : response()->json(['user' => null, 'csrf_token' => $request->session()->token()]);
+    }
+
     private function userResponse(Request $request, int $status = 200): JsonResponse
     {
         $user = $request->user();
