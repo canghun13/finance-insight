@@ -8,6 +8,12 @@ return [
         'minimum_previous_ratio' => 0.5,
     ],
 
+    'krx' => [
+        'minimum_companies' => 1000,
+        'minimum_by_market' => ['KOSPI' => 300, 'KOSDAQ' => 500, 'KONEX' => 30],
+        'minimum_previous_ratio' => 0.8,
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Third Party Services

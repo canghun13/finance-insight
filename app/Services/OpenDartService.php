@@ -307,6 +307,14 @@ class OpenDartService
     private function upsert(array $batch): void
     {
         try {
+            $existing = DB::table('companies')->whereIn('corp_code', array_column($batch, 'corp_code'))
+                ->get(['id', 'corp_code', 'stock_code'])->keyBy('corp_code');
+            foreach ($batch as $company) {
+                $old = $existing->get($company['corp_code']);
+                if ($old && $old->stock_code !== $company['stock_code']) {
+                    DB::table('companies')->where('id', $old->id)->update(['is_krx_listed' => false, 'krx_market' => null]);
+                }
+            }
             DB::table('companies')->upsert($batch, ['corp_code'], [
                 'stock_code', 'corp_name', 'corp_eng_name', 'modify_date', 'is_active', 'updated_at',
             ]);

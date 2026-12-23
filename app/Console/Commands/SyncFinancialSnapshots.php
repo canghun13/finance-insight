@@ -14,7 +14,7 @@ use Throwable;
 
 class SyncFinancialSnapshots extends Command
 {
-    protected $signature = 'dart:sync-financials {--year=* : 사업연도, 기본 2025 및 2024} {--report= : 보고서 코드, 기본 11011} {--limit= : 최대 기업 수} {--corp-code= : 특정 기업의 고유번호} {--resume= : 중단된 수집 실행 번호}';
+    protected $signature = 'dart:sync-financials {--year=* : 사업연도, 기본 2025 및 2024} {--report= : 보고서 코드, 기본 11011} {--limit= : 최대 기업 수} {--corp-code= : 특정 기업의 고유번호} {--resume= : 중단된 수집 실행 번호} {--krx-listed : KRX 현재 상장기업만 수집}';
     protected $description = '순차적으로 연간·분기 주요계정을 수집합니다';
 
     public function handle(FinancialSnapshotMapper $mapper): int
@@ -35,13 +35,13 @@ class SyncFinancialSnapshots extends Command
                 $this->error('수집 옵션을 확인해 주세요.'); return self::FAILURE;
             }
             if ($resume !== null) {
-                if ($this->option('year') || $this->option('report') !== null || $limit !== null || $code !== null) { $this->error('재개 시 다른 수집 옵션은 지정할 수 없습니다.'); return self::FAILURE; }
+                if ($this->option('year') || $this->option('report') !== null || $limit !== null || $code !== null || $this->option('krx-listed')) { $this->error('재개 시 다른 수집 옵션은 지정할 수 없습니다.'); return self::FAILURE; }
                 $run = DB::table('financial_sync_runs')->find((int) $resume);
                 if (! $run || ! in_array($run->status, ['interrupted', 'running'], true)) { $this->error('재개할 수 없는 수집 번호입니다.'); return self::FAILURE; }
                 return $this->collect($mapper, $key, $run);
             }
             foreach (array_unique($years) as $year) {
-                $id = DB::table('financial_sync_runs')->insertGetId(['year' => (int) $year, 'report' => $report, 'status' => 'running', 'target_limit' => $limit === null ? null : (int) $limit, 'corp_code' => $code, 'created_at' => now(), 'updated_at' => now()]);
+                $id = DB::table('financial_sync_runs')->insertGetId(['year' => (int) $year, 'report' => $report, 'status' => 'running', 'target_limit' => $limit === null ? null : (int) $limit, 'corp_code' => $code, 'krx_listed_only' => (bool) $this->option('krx-listed'), 'created_at' => now(), 'updated_at' => now()]);
                 if ($this->collect($mapper, $key, DB::table('financial_sync_runs')->find($id)) !== self::SUCCESS) return self::FAILURE;
             }
             return self::SUCCESS;
@@ -57,6 +57,7 @@ class SyncFinancialSnapshots extends Command
             $remaining = $run->target_limit === null ? 100 : min(100, $run->target_limit - $run->processed);
             if ($remaining <= 0) break;
             $query = Company::where('is_active', true)->where('id', '>', $run->last_company_id)->orderBy('id')->limit($remaining);
+            if ($run->krx_listed_only) $query->where('is_krx_listed', true);
             if ($run->corp_code) $query->where('corp_code', $run->corp_code);
             $companies = $query->get(['id', 'corp_code']);
             if ($companies->isEmpty()) {
