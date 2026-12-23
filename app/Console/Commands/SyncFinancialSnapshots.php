@@ -14,7 +14,7 @@ use Throwable;
 
 class SyncFinancialSnapshots extends Command
 {
-    protected $signature = 'dart:sync-financials {--year=* : 사업연도, 기본 2025 및 2024} {--report= : 보고서 코드, 기본 11011} {--limit= : 최대 기업 수} {--corp-code= : 특정 기업의 고유번호} {--resume= : 중단된 수집 실행 번호} {--krx-listed : KRX 현재 상장기업만 수집}';
+    protected $signature = 'dart:sync-financials {--year=* : 사업연도, 기본 2025 및 2024} {--report= : 보고서 코드, 기본 11011} {--limit= : 최대 기업 수} {--corp-code= : 특정 기업의 고유번호} {--resume= : 중단된 수집 실행 번호} {--krx-listed : KRX 현재 상장기업만 수집} {--max-batches= : 이번 실행의 최대 배치 수}';
     protected $description = '순차적으로 연간·분기 주요계정을 수집합니다';
 
     public function handle(FinancialSnapshotMapper $mapper): int
@@ -27,7 +27,9 @@ class SyncFinancialSnapshots extends Command
             $years = $this->option('year') ?: [2025, 2024];
             $limit = $this->option('limit'); $code = $this->option('corp-code'); $resume = $this->option('resume');
             $report = $this->option('report') ?? '11011';
+            $maxBatches = $this->option('max-batches');
             if (($limit !== null && (! ctype_digit((string) $limit) || (int) $limit < 1 || (int) $limit > 100000)) ||
+                ($maxBatches !== null && (! ctype_digit((string) $maxBatches) || (int) $maxBatches < 1 || (int) $maxBatches > 100000)) ||
                 ($code !== null && ! preg_match('/\A\d{8}\z/', $code)) ||
                 ($resume !== null && (! ctype_digit((string) $resume) || (int) $resume < 1)) ||
                 ! in_array($report, ['11011', '11013', '11012', '11014'], true) ||
@@ -37,22 +39,24 @@ class SyncFinancialSnapshots extends Command
             if ($resume !== null) {
                 if ($this->option('year') || $this->option('report') !== null || $limit !== null || $code !== null || $this->option('krx-listed')) { $this->error('재개 시 다른 수집 옵션은 지정할 수 없습니다.'); return self::FAILURE; }
                 $run = DB::table('financial_sync_runs')->find((int) $resume);
-                if (! $run || ! in_array($run->status, ['interrupted', 'running'], true)) { $this->error('재개할 수 없는 수집 번호입니다.'); return self::FAILURE; }
-                return $this->collect($mapper, $key, $run);
+                if (! $run || ! in_array($run->status, ['interrupted', 'running', 'paused'], true)) { $this->error('재개할 수 없는 수집 번호입니다.'); return self::FAILURE; }
+                return $this->collect($mapper, $key, $run, $maxBatches === null ? null : (int) $maxBatches);
             }
+            if ($maxBatches !== null && count(array_unique($years)) !== 1) { $this->error('--max-batches 사용 시 사업연도 하나를 명시해야 합니다.'); return self::FAILURE; }
             foreach (array_unique($years) as $year) {
                 $id = DB::table('financial_sync_runs')->insertGetId(['year' => (int) $year, 'report' => $report, 'status' => 'running', 'target_limit' => $limit === null ? null : (int) $limit, 'corp_code' => $code, 'krx_listed_only' => (bool) $this->option('krx-listed'), 'created_at' => now(), 'updated_at' => now()]);
-                if ($this->collect($mapper, $key, DB::table('financial_sync_runs')->find($id)) !== self::SUCCESS) return self::FAILURE;
+                if ($this->collect($mapper, $key, DB::table('financial_sync_runs')->find($id), $maxBatches === null ? null : (int) $maxBatches) !== self::SUCCESS) return self::FAILURE;
             }
             return self::SUCCESS;
         } finally { flock($lock, LOCK_UN); fclose($lock); }
     }
 
-    private function collect(FinancialSnapshotMapper $mapper, string $key, object $run): int
+    private function collect(FinancialSnapshotMapper $mapper, string $key, object $run, ?int $maxBatches): int
     {
         if (! in_array($run->report, ['11011', '11013', '11012', '11014'], true)) { $this->error('실행 이력의 보고서 코드가 잘못되었습니다.'); return self::FAILURE; }
         $this->info("수집 번호 {$run->id}, {$run->year}년, 보고서 {$run->report}");
         DB::table('financial_sync_runs')->where('id', $run->id)->update(['status' => 'running', 'updated_at' => now()]);
+        $batches = 0;
         while (true) {
             $remaining = $run->target_limit === null ? 100 : min(100, $run->target_limit - $run->processed);
             if ($remaining <= 0) break;
@@ -185,6 +189,17 @@ class SyncFinancialSnapshots extends Command
                 DB::table('financial_sync_runs')->where('id', $run->id)->update(['last_company_id' => $run->last_company_id, 'processed' => $run->processed, 'success' => $run->success, 'missing' => $run->missing, 'failed' => $run->failed, 'updated_at' => now()]);
             });
             $this->line("처리 {$run->processed}개 기업 / 성공 {$run->success}, 누락 {$run->missing}, 실패 {$run->failed} (연결·별도 기준)");
+            $batches++;
+            if ($maxBatches !== null && $batches >= $maxBatches && ($run->target_limit === null || $run->processed < $run->target_limit)) {
+                $next = Company::where('is_active', true)->where('id', '>', $run->last_company_id);
+                if ($run->krx_listed_only) $next->where('is_krx_listed', true);
+                if ($run->corp_code) $next->where('corp_code', $run->corp_code);
+                if ($next->exists()) {
+                    DB::table('financial_sync_runs')->where('id', $run->id)->update(['status' => 'paused', 'error_code' => null, 'updated_at' => now()]);
+                    $this->info("일시정지: 수집 번호 {$run->id}, 누적 {$run->processed}개 기업. 재개: php artisan dart:sync-financials --resume={$run->id} --max-batches={$maxBatches}");
+                    return self::SUCCESS;
+                }
+            }
             if (! app()->environment('testing')) usleep(250000);
         }
         DB::table('financial_sync_runs')->where('id', $run->id)->update(['status' => 'completed', 'error_code' => null, 'updated_at' => now()]);
