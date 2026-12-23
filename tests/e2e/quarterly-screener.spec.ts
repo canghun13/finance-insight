@@ -1,7 +1,7 @@
 ﻿import { test, expect } from './fixtures';
 import { readFile } from 'node:fs/promises';
 
-test('분기 스크리너의 조건과 전체 CSV를 유지한다', async ({ page, isMobile }) => {
+test('분기 스크리너의 조건과 전체 CSV를 유지한다', async ({ page, isMobile }, testInfo) => {
     let lastQuery = '';
     await page.route('**/api/financial-screener?*', route => route.fulfill({ json: {
         data: [], pagination: { page: 1, last_page: 1, total: 0 },
@@ -35,6 +35,16 @@ test('분기 스크리너의 조건과 전체 CSV를 유지한다', async ({ pag
     await page.getByRole('group', { name: '매출액 (원)' }).getByLabel('최소').fill('9007199254740993.01');
     await page.getByRole('button', { name: '조회', exact: true }).click();
     await expect(page.getByRole('table')).toContainText('9,007,199,254,740,993.01');
+    const scroller = page.getByLabel('스크리너 결과 가로 스크롤');
+    await expect(page.getByText('표를 좌우로 스크롤해 더 많은 항목을 확인하세요.')).toBeVisible();
+    const description = page.locator('#screener-table-description');
+    await expect(description).toContainText('3분기');
+    const before = (await description.boundingBox())!;
+    expect(before.x).toBeGreaterThanOrEqual(0);
+    expect(before.x + before.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+    expect(await scroller.evaluate(element => { element.scrollLeft = element.scrollWidth; return element.scrollLeft; })).toBeGreaterThan(0);
+    expect((await description.boundingBox())!.x).toBe(before.x);
+    await page.screenshot({ path: testInfo.outputPath('quarterly-scrolled.png'), fullPage: true });
     expect(new URLSearchParams(lastQuery).get('revenue_min')).toBe('9007199254740993.01');
     expect(new URLSearchParams(lastQuery).get('basis')).toBe('cumulative');
     expect(new URLSearchParams(lastQuery).get('scope')).toBe('OFS');

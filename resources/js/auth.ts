@@ -6,7 +6,7 @@ export class AuthError extends Error {
     constructor(public status: number, message: string, public errors: FieldErrors = {}) { super(message); }
 }
 
-export type AuthEndpoint = 'me' | 'login' | 'register' | 'logout' | 'account' | 'account/password' | 'account/delete';
+export type AuthEndpoint = 'me' | 'session' | 'login' | 'register' | 'logout' | 'account' | 'account/password' | 'account/delete';
 export function authUrl(base: string, endpoint: AuthEndpoint): URL {
     if (endpoint === 'account/delete') endpoint = 'account';
     return new URL(`api/${endpoint}`, base);
@@ -23,13 +23,13 @@ export function errorMessage(status: number): string {
 export function createAuthClient(base: string, readToken: () => string, writeToken: (token: string) => void, request: typeof fetch = fetch) {
     return async (endpoint: AuthEndpoint, body?: Record<string, string>, acceptToken: () => boolean = () => true): Promise<AuthPayload> => {
         const headers: Record<string, string> = { Accept: 'application/json' };
-        if (endpoint !== 'me') {
+        if (endpoint !== 'me' && endpoint !== 'session') {
             headers['Content-Type'] = 'application/json';
             headers['X-CSRF-TOKEN'] = readToken();
         }
         let response: Response;
         try {
-            const method = endpoint === 'me' ? 'GET' : endpoint === 'account' ? 'PATCH' : endpoint === 'account/password' ? 'PUT' : endpoint === 'account/delete' ? 'DELETE' : 'POST';
+            const method = endpoint === 'me' || endpoint === 'session' ? 'GET' : endpoint === 'account' ? 'PATCH' : endpoint === 'account/password' ? 'PUT' : endpoint === 'account/delete' ? 'DELETE' : 'POST';
             response = await request(authUrl(base, endpoint), { method, headers, credentials: 'same-origin', cache: 'no-store', ...(body ? { body: JSON.stringify(body) } : {}) });
         } catch {
             throw new AuthError(0, '네트워크 연결을 확인한 후 다시 시도해 주세요.');
