@@ -8,6 +8,7 @@ final class RebuildFourthQuarter
 {
     public function update(int $companyId, int $year, string $scope): void
     {
+        $formatGuard = new FinancialSortKeyContext();
         $base = DB::table('financial_snapshots')->where('company_id', $companyId)->where('year', $year)->where('scope', $scope);
         $annual = (clone $base)->where('report', '11011')->first();
         if (! $annual) return;

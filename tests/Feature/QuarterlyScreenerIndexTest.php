@@ -63,6 +63,7 @@ class QuarterlyScreenerIndexTest extends TestCase
 
     public function test_sync_and_recalculation_refresh_indexes_including_fourth_quarter(): void
     {
+        DB::table('financial_sort_key_state')->where('id', 1)->update(['format_version' => 2]);
         config()->set('services.dart.key', 'fixture');
         Company::create(['corp_code' => '00000001', 'corp_name' => 'Test', 'stock_code' => '000001', 'modify_date' => '2025-01-01', 'is_active' => true]);
         $names = ['매출액', '영업이익', '당기순이익', '자산총계', '자본총계', '부채총계', '유동자산', '유동부채'];
@@ -80,8 +81,11 @@ class QuarterlyScreenerIndexTest extends TestCase
         });
         foreach (['11011', '11014'] as $report) $this->artisan('dart:sync-financials', ['--year' => ['2025'], '--report' => $report, '--corp-code' => '00000001'])->assertSuccessful();
         $this->assertDatabaseHas('quarterly_screener_values', ['year' => 2025, 'quarter' => 4, 'basis' => 'quarter', 'revenue_value' => '300', 'source' => 'derived_annual_minus_q3']);
+        $this->assertDatabaseHas('quarterly_screener_values', ['year' => 2025, 'quarter' => 4, 'basis' => 'quarter', 'revenue_sort' => \App\Services\CompactFinancialSortKey::fromAmount('300')]);
         $this->artisan('financials:recalculate-quarterly', ['--year' => '2025', '--corp-code' => '00000001'])->assertSuccessful();
         $this->assertDatabaseHas('quarterly_screener_values', ['year' => 2025, 'quarter' => 3, 'basis' => 'cumulative', 'revenue_value' => '700']);
+        $this->artisan('financials:rebuild-quarterly-screener', ['--year' => '2025'])->assertSuccessful();
+        $this->assertDatabaseHas('quarterly_screener_values', ['year' => 2025, 'quarter' => 3, 'basis' => 'cumulative', 'revenue_sort' => \App\Services\CompactFinancialSortKey::fromAmount('700')]);
         DB::table('financial_snapshots')->where('year', 2025)->where('report', '11014')->update(['period_accounts' => null]);
         $this->artisan('financials:recalculate-quarterly', ['--year' => '2025', '--corp-code' => '00000001'])->assertSuccessful();
         $this->assertDatabaseHas('quarterly_screener_values', ['year' => 2025, 'quarter' => 4, 'basis' => 'quarter', 'revenue_value' => null]);

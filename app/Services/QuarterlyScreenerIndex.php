@@ -10,6 +10,24 @@ final class QuarterlyScreenerIndex
 {
     public function update(int $companyId, int $year, string $scope, string $report): void
     {
+        $keys = new FinancialSortKeyContext();
+        $this->updateWithKeys($companyId, $year, $scope, $report, $keys);
+    }
+
+    /** Caller must hold both collection and transition exclusive locks. */
+    public function repairDuringTransition(int $companyId, int $year, string $scope, string $report): void
+    {
+        $state = DB::table('financial_sort_key_state')->where('id', 1)->first();
+        if (! $state || $state->status !== 'rebuilding') throw new \RuntimeException('정렬 키 전환 상태가 아닙니다.');
+        $keys = new class {
+            public function amount(?string $value): ?string { return CompactFinancialSortKey::fromAmount($value); }
+            public function scaled(?string $value): ?string { return CompactFinancialSortKey::fromScaled($value); }
+        };
+        $this->updateWithKeys($companyId, $year, $scope, $report, $keys);
+    }
+
+    private function updateWithKeys(int $companyId, int $year, string $scope, string $report, object $keys): void
+    {
         $snapshot = DB::table('financial_snapshots')->where(compact('year', 'scope', 'report'))->where('company_id', $companyId)->first();
         if (! $snapshot) return;
         $company = DB::table('companies')->where('id', $companyId)->where('is_active', true)->first(['corp_code']);
@@ -31,14 +49,14 @@ final class QuarterlyScreenerIndex
                 'period_end' => $period['end'] ?? null, 'collected_at' => $point['collected_at'] ?? null];
             foreach (['revenue', 'operating', 'profit'] as $name) {
                 $raw = $period ? ($point['amounts'][$basis][$name] ?? null) : null;
-                $key = is_string($raw) ? FinancialSortKey::fromAmount($raw) : null;
+                $key = is_string($raw) ? $keys->amount($raw) : null;
                 $values[$name.'_value'] = $key === null ? null : $raw;
                 $values[$name.'_sort'] = $key;
             }
             foreach (['revenue_growth', 'operating_growth', 'profit_growth', 'operating_margin', 'net_margin', 'roe', 'roa', 'debt_ratio', 'current_ratio'] as $name) {
                 $bucket = in_array($name, ['roe', 'roa'], true) ? 'cumulative' : (in_array($name, ['debt_ratio', 'current_ratio'], true) ? 'balance' : $basis);
                 $raw = $period ? ($point['ratios_scaled_100'][$bucket][$name] ?? null) : null;
-                $key = is_string($raw) ? FinancialSortKey::fromScaled($raw) : null;
+                $key = is_string($raw) ? $keys->scaled($raw) : null;
                 $values[$name.'_value'] = $key === null ? null : $raw;
                 $values[$name.'_sort'] = $key;
             }

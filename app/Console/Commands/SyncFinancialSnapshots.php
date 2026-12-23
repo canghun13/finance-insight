@@ -22,6 +22,8 @@ class SyncFinancialSnapshots extends Command
         $lock = fopen(storage_path('framework/cache/dart-financial-screener.lock'), 'c');
         if (! $lock || ! flock($lock, LOCK_EX | LOCK_NB)) { $this->error('수집 잠금을 획득하지 못했습니다.'); return self::FAILURE; }
         try {
+            $formatGuard = new \App\Services\FinancialSortKeyContext();
+            unset($formatGuard);
             $key = config('services.dart.key');
             if (! is_string($key) || trim($key) === '') { $this->error('DART 인증키 설정이 필요합니다.'); return self::FAILURE; }
             $years = $this->option('year') ?: [2025, 2024];
