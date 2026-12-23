@@ -44,6 +44,7 @@ function deploy() {
 
     if (build.status !== 0) {
         console.error('[FAIL] 빌드 실패');
+        process.exitCode = 1;
         return;
     }
 
@@ -76,6 +77,7 @@ function deploy() {
 
     if (archive.status !== 0) {
         console.error('[FAIL] 빌드 파일 패키징 실패');
+        process.exitCode = 1;
         return;
     }
 
@@ -104,6 +106,7 @@ function deploy() {
 
     if (upload.status !== 0) {
         console.error('[FAIL] 업로드 실패');
+        process.exitCode = 1;
         return;
     }
 
@@ -116,12 +119,14 @@ function deploy() {
 
 try {
     const args = process.argv.slice(2);
-    if (args.some(arg => arg !== '--dry-run') || args.length > 1) throw new Error('Usage: node scripts/dev-deploy.mjs [--dry-run]');
+    if (args.some(arg => !['--dry-run', '--once'].includes(arg)) || args.length > 1) throw new Error('Usage: node scripts/dev-deploy.mjs [--dry-run|--once]');
     if (realpathSync(process.cwd()) !== realpathSync(root)) throw new Error('Run from the repository root');
     readDevelopmentConfig(root);
     console.log(`[TARGET] ${host}:${remote}${args.includes('--dry-run') ? ' (dry run)' : ''}`);
     if (args.includes('--dry-run')) {
         console.log('[OK] Dry run: no build or server connection.');
+    } else if (args.includes('--once')) {
+        deploy();
     } else {
         watcher = watch('resources', { recursive: true }, () => {
             clearTimeout(timer);

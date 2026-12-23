@@ -25,7 +25,7 @@ function exclusion(path, extraRules) {
     const lower = path.toLowerCase();
     const parts = lower.split('/');
     const name = parts.at(-1);
-    if (parts.some(part => ['.git', '.vscode', '.ssh', '.aws', 'vendor', 'node_modules'].includes(part)) ||
+    if (parts.some(part => ['.git', '.vscode', '.ssh', '.aws', 'vendor', 'node_modules', 'playwright-report', 'test-results'].includes(part)) ||
         parts.some(part => part === '.env' || part.startsWith('.env.')) ||
         parts.some(part => ['credentials', 'secrets'].includes(part)) ||
         /(^|\/)(?:auth\.json|\.npmrc|\.netrc|\.pypirc|credentials(?:\.[^/]*)?|(?:access[_-]?)?token(?:\.[^/]*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?)$/.test(lower) ||
