@@ -187,9 +187,43 @@ watch([() => props.user?.id, () => props.user?.is_admin], () => {
                                     <div v-if="detailLoading" role="status">회원 상세를 불러오는 중입니다…</div>
                                     <template v-else-if="detail"><div class="admin-detail-title"><strong>회원 상세 #{{ detail.id }}</strong></div>
                                         <dl><div><dt>회원명</dt><dd>{{ detail.name }}</dd></div><div><dt>이메일</dt><dd>{{ detail.email }}</dd></div><div><dt>권한</dt><dd>{{ detail.is_admin ? '관리자' : '일반 회원' }}</dd></div><div><dt>상태</dt><dd>{{ detail.is_suspended ? '정지' : '정상' }}</dd></div><div><dt>가입일</dt><dd>{{ detail.created_at?.slice(0, 10) || '—' }}</dd></div><div><dt>관심기업</dt><dd>{{ detail.watchlist_count }}개</dd></div></dl>
-                                        <form class="auth-form" @submit.prevent="updateMember"><label>회원 이름<input v-model="editName" required maxlength="255"></label><label>회원 이메일<input v-model="editEmail" type="email" required maxlength="255"></label><label>관리자 비밀번호<input v-model="editPassword" type="password" autocomplete="current-password" required></label><button class="admin-button admin-button-primary" :disabled="saving">정보 저장</button></form>
-                                        <button class="admin-button" :disabled="saving || detail.is_suspended" @click="openAction('reset')">비밀번호 재설정 메일</button>
-                                        <div v-if="detail.id !== user?.id" class="admin-row-actions"><button class="admin-button" :disabled="saving" @click="openAction('role')">{{ detail.is_admin ? '관리자 권한 회수' : '관리자 권한 부여' }}</button><button class="admin-button admin-button-danger" :disabled="saving" @click="openAction('delete')">회원 삭제</button></div>
+                                        
+                                        <section class="admin-detail-section">
+                                            <h3>회원 정보 수정</h3>
+                                            <form class="auth-form admin-edit-form" @submit.prevent="updateMember">
+                                                <label>
+                                                    회원 이름
+                                                    <input v-model="editName" required maxlength="255">
+                                                </label>
+                                                <label>
+                                                    회원 이메일
+                                                    <input v-model="editEmail" type="email" required maxlength="255">
+                                                </label>
+                                                <label>
+                                                    관리자 비밀번호
+                                                    <input v-model="editPassword" type="password" autocomplete="current-password" required>
+                                                </label>
+                                                <div class="admin-edit-actions">
+                                                    <button type="submit" class="admin-button admin-button-primary" :disabled="saving">정보 저장</button>
+                                                </div>
+                                            </form>
+                                        </section>
+
+                                        <section class="admin-detail-section">
+                                            <h3>비밀번호 관리</h3>
+                                            <div class="admin-detail-actions">
+                                                <button type="button" class="admin-button" :disabled="saving || detail.is_suspended" @click="openAction('reset')">비밀번호 재설정 메일</button>
+                                            </div>
+                                        </section>
+
+                                        <section v-if="detail.id !== user?.id" class="admin-detail-section">
+                                            <h3>권한 및 계정 관리</h3>
+                                            <div class="admin-detail-actions">
+                                                <button type="button" class="admin-button" :disabled="saving" @click="openAction('role')">{{ detail.is_admin ? '관리자 권한 회수' : '관리자 권한 부여' }}</button>
+                                                <button type="button" class="admin-button admin-button-danger" :disabled="saving" @click="openAction('delete')">회원 삭제</button>
+                                            </div>
+                                        </section>
+
                                     </template>
                                 </div>
                             </div>
