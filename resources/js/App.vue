@@ -12,12 +12,20 @@ import type { Company } from './company';
 import AuthDialog from './components/AuthDialog.vue';
 import AccountView from './components/AccountView.vue';
 import AdminView from './components/AdminView.vue';
+import EmailVerificationView from './components/EmailVerificationView.vue';
+import PasswordResetView from './components/PasswordResetView.vue';
 import { useAuth } from './useAuth';
 import { useWatchlist } from './useWatchlist';
 const { user, checking, notice, submit, logout, refresh, account } = useAuth();
 const watchlist = useWatchlist(user, refresh);
 const { companies: watchedCompanies, loading: watchLoading, loaded: watchLoaded, error: watchError, pending: watchPending, reload: reloadWatchlist, toggle: toggleWatchlist } = watchlist;
 const authMode = ref<'login' | 'register' | null>(null);
+const resetUrl = new URL(window.location.href);
+const resetPassword = ref(resetUrl.searchParams.get('view') === 'reset-password' ? { token: resetUrl.searchParams.get('token') ?? '', email: resetUrl.searchParams.get('email') ?? '' } : null);
+if (resetPassword.value) {
+    resetUrl.searchParams.delete('token'); resetUrl.searchParams.delete('email'); resetUrl.searchParams.delete('view');
+    history.replaceState(history.state, '', resetUrl);
+}
 const loggingOut = ref(false);
 async function doLogout() { if (loggingOut.value) return; loggingOut.value = true; try { await logout(); } finally { loggingOut.value = false; } }
 const menuOpen = ref(false);
@@ -53,13 +61,22 @@ function selectCompany(company: Company) {
     if (menuOpen.value) { menuOpen.value = false; void nextTick(() => document.getElementById('main-content')?.focus()); }
 }
 function navigate(next: 'dashboard' | 'compare' | 'disclosures' | 'watchlist' | 'companies' | 'screener' | 'account' | 'admin') {
+    resetPassword.value = null;
     const url = new URL(window.location.href);
     if (next !== 'dashboard') url.searchParams.set('view', next); else url.searchParams.delete('view');
     history.pushState({}, '', url);
     view.value = next;
     if (menuOpen.value) { menuOpen.value = false; void nextTick(() => document.getElementById('main-content')?.focus()); }
 }
-onMounted(() => { restoreCompany(); window.addEventListener('popstate', restoreCompany); });
+onMounted(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('email_verified') === '1') {
+        notice.value = '이메일 인증이 완료되었습니다.';
+        url.searchParams.delete('email_verified');
+        history.replaceState(history.state, '', url);
+    }
+    restoreCompany(); window.addEventListener('popstate', restoreCompany);
+});
 onBeforeUnmount(() => window.removeEventListener('popstate', restoreCompany));
 watch(menuOpen, (open) => {
     document.body.classList.toggle('menu-open', open);
@@ -71,7 +88,7 @@ watch(menuOpen, (open) => {
         <a class="skip-link" href="#main-content">본문으로 건너뛰기</a>
         <button v-if="menuOpen" class="sidebar-backdrop" aria-label="메뉴 닫기" @click="closeMenu"></button>
         <AppSidebar :open="menuOpen" :view="view" @close="closeMenu" @navigate="navigate" />
-        <div class="main-shell"><AppHeader :view="view" :menu-open="menuOpen" :user="user" :checking="checking" :logging-out="loggingOut" @open-menu="menuOpen = true" @select="selectCompany" @auth="authMode = $event" @logout="doLogout" @account="navigate('account')" @admin="navigate('admin')" /><div v-if="notice" class="auth-notice" role="status">{{ notice }} <button type="button" @click="notice = ''">닫기</button></div><main id="main-content" class="main-content" tabindex="-1"><DashboardView v-if="view === 'dashboard'" :selected-company="selectedCompany" :authenticated="!!user" :auth-checking="checking" :watch-loaded="watchLoaded" :watch-loading="watchLoading" :watched="watchedCompanies.some(c => c.corp_code === selectedCompany?.corp_code)" :watch-pending="watchPending.includes(selectedCompany?.corp_code ?? '')" :watch-error="watchError" @watch-toggle="selectedCompany && toggleWatchlist(selectedCompany, watchedCompanies.some(c => c.corp_code === selectedCompany?.corp_code))" @watch-retry="reloadWatchlist" @login="authMode = 'login'" @disclosures="navigate('disclosures')" /><ComparisonView v-else-if="view === 'compare'" :user-id="user?.id ?? null" @login="authMode = 'login'" /><CompanyDirectoryView v-else-if="view === 'companies'" :authenticated="!!user" :auth-checking="checking" :watched-companies="watchedCompanies" :watch-loaded="watchLoaded" :watch-loading="watchLoading" :watch-pending="watchPending" :watch-error="watchError" @select="selectCompany" @login="authMode = 'login'" @toggle="toggleWatchlist" @watch-retry="reloadWatchlist" /><FinancialScreenerView v-else-if="view === 'screener'" :user-id="user?.id ?? null" :authenticated="!!user" :auth-checking="checking" :watched-companies="watchedCompanies" :watch-loaded="watchLoaded" :watch-loading="watchLoading" :watch-pending="watchPending" :watch-error="watchError" @select="selectCompany" @login="authMode = 'login'" @toggle="toggleWatchlist" @watch-retry="reloadWatchlist" /><WatchlistView v-else-if="view === 'watchlist'" :authenticated="!!user" :user-id="user?.id ?? null" :ready="watchLoaded" :checking="checking" :companies="watchedCompanies" :loading="watchLoading" :error="watchError" :pending="watchPending" @login="authMode = 'login'" @select="selectCompany" @remove="toggleWatchlist($event, true)" @retry="reloadWatchlist" /><AdminView v-else-if="view === 'admin'" :user="user" :checking="checking" @refresh-auth="refresh" /><AccountView v-else-if="view === 'account'" :user="user" :checking="checking" :account="account" @login="authMode = 'login'" @deleted="navigate('dashboard'); notice = '회원 탈퇴가 완료되었습니다.'" /><DisclosuresView v-else :initial-company="selectedCompany" /><footer class="footer"><span>© Finance Insight</span><span>더 나은 투자 판단을 위한 시작</span></footer></main></div>
+        <div class="main-shell"><AppHeader :view="view" :menu-open="menuOpen" :user="user" :checking="checking" :logging-out="loggingOut" @open-menu="menuOpen = true" @select="selectCompany" @auth="authMode = $event" @logout="doLogout" @account="navigate('account')" @admin="navigate('admin')" /><div v-if="notice" class="auth-notice" role="status">{{ notice }} <button type="button" @click="notice = ''">닫기</button></div><main id="main-content" class="main-content" tabindex="-1"><PasswordResetView v-if="resetPassword" :token="resetPassword.token" :email="resetPassword.email" /><EmailVerificationView v-else-if="user?.verification_pending && view !== 'account'" :email="user.email" /><DashboardView v-else-if="view === 'dashboard'" :selected-company="selectedCompany" :authenticated="!!user" :auth-checking="checking" :watch-loaded="watchLoaded" :watch-loading="watchLoading" :watched="watchedCompanies.some(c => c.corp_code === selectedCompany?.corp_code)" :watch-pending="watchPending.includes(selectedCompany?.corp_code ?? '')" :watch-error="watchError" @watch-toggle="selectedCompany && toggleWatchlist(selectedCompany, watchedCompanies.some(c => c.corp_code === selectedCompany?.corp_code))" @watch-retry="reloadWatchlist" @login="authMode = 'login'" @disclosures="navigate('disclosures')" /><ComparisonView v-else-if="view === 'compare'" :user-id="user?.id ?? null" @login="authMode = 'login'" /><CompanyDirectoryView v-else-if="view === 'companies'" :authenticated="!!user" :auth-checking="checking" :watched-companies="watchedCompanies" :watch-loaded="watchLoaded" :watch-loading="watchLoading" :watch-pending="watchPending" :watch-error="watchError" @select="selectCompany" @login="authMode = 'login'" @toggle="toggleWatchlist" @watch-retry="reloadWatchlist" /><FinancialScreenerView v-else-if="view === 'screener'" :user-id="user?.id ?? null" :authenticated="!!user" :auth-checking="checking" :watched-companies="watchedCompanies" :watch-loaded="watchLoaded" :watch-loading="watchLoading" :watch-pending="watchPending" :watch-error="watchError" @select="selectCompany" @login="authMode = 'login'" @toggle="toggleWatchlist" @watch-retry="reloadWatchlist" /><WatchlistView v-else-if="view === 'watchlist'" :authenticated="!!user" :user-id="user?.id ?? null" :ready="watchLoaded" :checking="checking" :companies="watchedCompanies" :loading="watchLoading" :error="watchError" :pending="watchPending" @login="authMode = 'login'" @select="selectCompany" @remove="toggleWatchlist($event, true)" @retry="reloadWatchlist" /><AdminView v-else-if="view === 'admin'" :user="user" :checking="checking" @refresh-auth="refresh" /><AccountView v-else-if="view === 'account'" :user="user" :checking="checking" :account="account" @login="authMode = 'login'" @deleted="navigate('dashboard'); notice = '회원 탈퇴가 완료되었습니다.'" /><DisclosuresView v-else :initial-company="selectedCompany" /><footer class="footer"><span>© Finance Insight</span><span>더 나은 투자 판단을 위한 시작</span></footer></main></div>
         <AuthDialog v-if="authMode" :initial-mode="authMode" :submit="submit" @close="authMode = null" />
     </div>
 </template>

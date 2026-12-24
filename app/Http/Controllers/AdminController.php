@@ -69,6 +69,8 @@ class AdminController extends Controller
             if ($user->email !== $data['email']) {
                 DB::table('password_reset_tokens')->where('email', $user->email)->delete();
                 $user->email_verified_at = null;
+                $user->email_verification_required = true;
+                $user->email_verification_nonce = \Illuminate\Support\Str::random(64);
             }
             $user->name = $data['name'];
             $user->email = $data['email'];
@@ -96,6 +98,18 @@ class AdminController extends Controller
             DB::table('admin_activities')->insert(['actor_id' => $actor->id, 'target_id' => $user->id, 'action' => $data['is_admin'] ? 'grant_admin' : 'revoke_admin', 'reason' => null, 'created_at' => now()]);
         });
         return response()->json(['message' => '권한을 변경했습니다.']);
+    }
+
+    public function passwordReset(Request $request, int $id)
+    {
+        $request->validate(['current_password' => ['required', 'string', 'current_password']]);
+        $target = User::findOrFail($id);
+        if ($target->is_suspended) throw ValidationException::withMessages(['email' => '정지된 회원에게는 발송할 수 없습니다.']);
+        try { $status = \Illuminate\Support\Facades\Password::sendResetLink(['email' => $target->email]); }
+        catch (\Throwable $exception) { return response()->json(['message' => '메일 발송에 실패했습니다. 나중에 다시 시도해 주세요.'], 503); }
+        if ($status !== \Illuminate\Support\Facades\Password::RESET_LINK_SENT) return response()->json(['message' => '요청이 너무 잦습니다. 잠시 후 다시 시도해 주세요.'], 429);
+        DB::table('admin_activities')->insert(['actor_id' => $request->user()->id, 'target_id' => $id, 'action' => 'password_reset_mail', 'reason' => null, 'created_at' => now()]);
+        return response()->json(['message' => '비밀번호 재설정 메일을 보냈습니다.']);
     }
 
     public function destroy(Request $request, int $id)

@@ -1,12 +1,12 @@
-export type AuthUser = { id: number; name: string; email: string; is_admin?: boolean };
-export type AuthPayload = { user?: AuthUser; csrf_token?: string };
+export type AuthUser = { id: number; name: string; email: string; is_admin?: boolean; verification_pending?: boolean };
+export type AuthPayload = { user?: AuthUser; csrf_token?: string; verification_mail_sent?: boolean | null };
 export type FieldErrors = Record<string, string[]>;
 
 export class AuthError extends Error {
     constructor(public status: number, message: string, public errors: FieldErrors = {}) { super(message); }
 }
 
-export type AuthEndpoint = 'me' | 'session' | 'login' | 'register' | 'logout' | 'account' | 'account/password' | 'account/delete';
+export type AuthEndpoint = 'me' | 'session' | 'login' | 'register' | 'logout' | 'account' | 'account/password' | 'account/delete' | 'email/verification-notification';
 export function authUrl(base: string, endpoint: AuthEndpoint): URL {
     if (endpoint === 'account/delete') endpoint = 'account';
     return new URL(`api/${endpoint}`, base);
