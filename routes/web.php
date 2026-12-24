@@ -39,6 +39,9 @@ Route::prefix('api')->middleware(PreventAuthCaching::class)->group(function () {
             Route::get('/dashboard', [AdminController::class, 'dashboard']);
             Route::get('/users', [AdminController::class, 'users']);
             Route::get('/users/{id}', [AdminController::class, 'show'])->whereNumber('id');
+            Route::patch('/users/{id}', [AdminController::class, 'update'])->whereNumber('id');
+            Route::patch('/users/{id}/role', [AdminController::class, 'role'])->whereNumber('id');
+            Route::delete('/users/{id}', [AdminController::class, 'destroy'])->whereNumber('id');
             Route::patch('/users/{id}/status', [AdminController::class, 'status'])->whereNumber('id');
             Route::get('/activities', [AdminController::class, 'activities']);
         });

@@ -27,6 +27,12 @@ const selectedId = ref<number | null>(null);
 const saving = ref(false);
 const error = ref('');
 const success = ref('');
+const editName = ref('');
+const editEmail = ref('');
+const editPassword = ref('');
+const actionDialog = ref<HTMLDialogElement | null>(null);
+const action = ref<'role' | 'delete'>('role');
+const adminPassword = ref('');
 let generation = 0;
 let detailGeneration = 0;
 onMounted(() => window.addEventListener('popstate', restoreState));
@@ -64,7 +70,7 @@ function restoreState() {
     void load(detailId);
 }
 function label(action: string) {
-    return ({ suspend: '계정 정지', restore: '정지 해제', grant_admin: '관리자 부여', revoke_admin: '관리자 회수' } as Record<string, string>)[action] ?? action;
+    return ({ suspend: '계정 정지', restore: '정지 해제', grant_admin: '관리자 부여', revoke_admin: '관리자 회수', update_user: '회원 정보 수정', delete_user: '회원 삭제' } as Record<string, string>)[action] ?? action;
 }
 function report(e: unknown) {
     error.value = e instanceof AuthError ? e.message : '요청을 처리하지 못했습니다.';
@@ -95,11 +101,30 @@ async function show(id: number, record = true) {
     const current = ++detailGeneration;
     selectedId.value = id; detailLoading.value = true; error.value = ''; detail.value = null;
     if (record) saveState();
-    try { const result = await adminRequest(base, `users/${id}`, csrf()); if (current === detailGeneration) detail.value = result.user; }
+    try { const result = await adminRequest(base, `users/${id}`, csrf()); if (current === detailGeneration) { detail.value = result.user; editName.value = result.user.name; editEmail.value = result.user.email; } }
     catch (e) { if (current === detailGeneration) report(e); }
     finally { if (current === detailGeneration) detailLoading.value = false; }
 }
 function showRetry() { const id = selectedId.value; if (id !== null) { clearDetail(); void show(id); } }
+async function updateMember() {
+    if (!detail.value || saving.value) return;
+    const id = detail.value.id; saving.value = true; error.value = '';
+    try { await adminRequest(base, `users/${id}`, csrf(), {}, { name: editName.value, email: editEmail.value, current_password: editPassword.value }); editPassword.value = ''; success.value = '회원 정보를 수정했습니다.'; await load(id); }
+    catch (e) { report(e); } finally { saving.value = false; }
+}
+function openAction(next: 'role' | 'delete') { action.value = next; adminPassword.value = ''; error.value = ''; actionDialog.value?.showModal(); }
+async function submitAction() {
+    if (!detail.value || saving.value) return;
+    const id = detail.value.id; saving.value = true; error.value = '';
+    try {
+        if (action.value === 'role') await adminRequest(base, `users/${id}/role`, csrf(), {}, { is_admin: !detail.value.is_admin, current_password: adminPassword.value });
+        else await adminRequest(base, `users/${id}`, csrf(), {}, { confirmation: '삭제', current_password: adminPassword.value }, fetch, 'DELETE');
+        const keep = action.value === 'role' ? id : null;
+        actionDialog.value?.close(); adminPassword.value = ''; success.value = keep ? '회원 권한을 변경했습니다.' : '회원을 삭제했습니다.';
+        if (!keep) { clearDetail(); saveState(true); }
+        await load(keep);
+    } catch (e) { report(e); } finally { saving.value = false; }
+}
 function confirm(member: Member) { target.value = member; reason.value = ''; error.value = ''; dialog.value?.showModal(); }
 async function save() {
     if (!target.value || saving.value) return;
@@ -161,6 +186,8 @@ watch([() => props.user?.id, () => props.user?.is_admin], () => {
                                     <div v-if="detailLoading" role="status">회원 상세를 불러오는 중입니다…</div>
                                     <template v-else-if="detail"><div class="admin-detail-title"><strong>회원 상세 #{{ detail.id }}</strong></div>
                                         <dl><div><dt>회원명</dt><dd>{{ detail.name }}</dd></div><div><dt>이메일</dt><dd>{{ detail.email }}</dd></div><div><dt>권한</dt><dd>{{ detail.is_admin ? '관리자' : '일반 회원' }}</dd></div><div><dt>상태</dt><dd>{{ detail.is_suspended ? '정지' : '정상' }}</dd></div><div><dt>가입일</dt><dd>{{ detail.created_at?.slice(0, 10) || '—' }}</dd></div><div><dt>관심기업</dt><dd>{{ detail.watchlist_count }}개</dd></div></dl>
+                                        <form class="auth-form" @submit.prevent="updateMember"><label>회원 이름<input v-model="editName" required maxlength="255"></label><label>회원 이메일<input v-model="editEmail" type="email" required maxlength="255"></label><label>관리자 비밀번호<input v-model="editPassword" type="password" autocomplete="current-password" required></label><button class="admin-button admin-button-primary" :disabled="saving">정보 저장</button></form>
+                                        <div v-if="detail.id !== user?.id" class="admin-row-actions"><button class="admin-button" :disabled="saving" @click="openAction('role')">{{ detail.is_admin ? '관리자 권한 회수' : '관리자 권한 부여' }}</button><button class="admin-button admin-button-danger" :disabled="saving" @click="openAction('delete')">회원 삭제</button></div>
                                     </template>
                                 </div>
                             </div>
@@ -182,6 +209,11 @@ watch([() => props.user?.id, () => props.user?.is_admin], () => {
             <dialog ref="dialog" class="auth-dialog admin-dialog" aria-labelledby="admin-confirm-title" @cancel.prevent="!saving && dialog?.close()" @close="target = null">
                 <div class="auth-intro"><h2 id="admin-confirm-title">{{ target?.is_suspended ? '계정 정지 해제' : '계정 정지' }}</h2><p><strong>{{ target?.name }}</strong> ({{ target?.email }}) 계정을 {{ target?.is_suspended ? '정상 상태로 변경합니다.' : '정지합니다. 정지하면 현재 로그인 세션이 차단됩니다.' }}</p></div>
                 <form class="auth-form" @submit.prevent="save"><label for="admin-reason">처리 사유<input id="admin-reason" v-model="reason" minlength="2" maxlength="500" required><span class="auth-hint">비밀번호나 민감한 개인정보는 입력하지 마세요.</span></label><p v-if="error" class="auth-error" role="alert">{{ error }}</p><div class="account-dialog-actions"><button type="button" class="admin-button" :disabled="saving" @click="dialog?.close(); target = null">취소</button><button class="admin-button" :class="target?.is_suspended ? 'admin-button-restore-solid' : 'admin-button-danger-solid'" :disabled="saving || reason.trim().length < 2">{{ saving ? '처리 중…' : target?.is_suspended ? '정지 해제 확인' : '계정 정지 확인' }}</button></div></form>
+            </dialog>
+            <dialog ref="actionDialog" class="auth-dialog admin-dialog" aria-labelledby="admin-action-title" @cancel.prevent="!saving && actionDialog?.close()" @close="adminPassword = ''">
+                <h2 id="admin-action-title">{{ action === 'role' ? '회원 권한 변경' : '회원 삭제' }}</h2>
+                <p>{{ detail?.name }} ({{ detail?.email }}) {{ action === 'role' ? (detail?.is_admin ? '관리자 권한을 회수합니다.' : '관리자 권한을 부여합니다.') : '회원을 삭제합니다. 삭제한 데이터는 복구할 수 없습니다.' }}</p>
+                <form class="auth-form" @submit.prevent="submitAction"><label>관리자 비밀번호<input v-model="adminPassword" type="password" autocomplete="current-password" required></label><p v-if="error" class="auth-error" role="alert">{{ error }}</p><div class="account-dialog-actions"><button type="button" class="admin-button" :disabled="saving" @click="actionDialog?.close()">취소</button><button class="admin-button admin-button-danger-solid" :disabled="saving">{{ saving ? '처리 중…' : '확인' }}</button></div></form>
             </dialog>
         </template>
     </div>

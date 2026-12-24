@@ -20,6 +20,6 @@ export function allowedLiveRequest(rawUrl, method, adminTargets = new Set()) {
     if (/^api\/watchlist\/[0-9]{8}\/group$/.test(path)) return method === 'PATCH';
     if (/^api\/watchlist-groups\/[1-9][0-9]*$/.test(path)) return ['PATCH', 'DELETE'].includes(method);
     if (/^api\/(?:screener-presets|comparison-presets)\/[1-9][0-9]*$/.test(path)) return ['PUT', 'DELETE'].includes(method);
-    const admin = /^api\/admin\/users\/([1-9][0-9]*)\/status$/.exec(path);
-    return method === 'PATCH' && !!admin && adminTargets.has(Number(admin[1]));
+    const admin = /^api\/admin\/users\/([1-9][0-9]*)(?:\/(status|role))?$/.exec(path);
+    return !!admin && adminTargets.has(Number(admin[1])) && (method === 'PATCH' || (method === 'DELETE' && !admin[2]));
 }

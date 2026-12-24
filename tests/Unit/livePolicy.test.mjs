@@ -10,6 +10,10 @@ test('실제 테스트는 개발 경로와 명시된 본인 계정 변경만 허
     assert.equal(allowed(base + 'api/admin/users/8/status', 'PATCH'), false);
     assert.equal(allowed(base + 'api/admin/users/8/status', 'PATCH', new Set([8])), true);
     assert.equal(allowed(base + 'api/admin/users/9/status', 'PATCH', new Set([8])), false);
+    assert.equal(allowed(base + 'api/admin/users/8', 'DELETE', new Set([8])), true);
+    assert.equal(allowed(base + 'api/admin/users/9', 'DELETE', new Set([8])), false);
+    assert.equal(allowed(base + 'api/admin/users/8/role', 'PATCH', new Set([8])), true);
+    assert.equal(allowed(base + 'api/admin/users/9/role', 'PATCH', new Set([8])), false);
     assert.equal(allowed(base + 'api/admin/users/8/status', 'DELETE', new Set([8])), false);
     assert.equal(allowed(base.replace('finance-insight-dev/', 'finance-insight/') + 'api/register', 'POST'), false);
     assert.equal(allowed('https://other.example/finance-insight-dev/api/register', 'POST'), false);
