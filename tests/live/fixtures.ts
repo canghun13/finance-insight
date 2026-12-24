@@ -1,4 +1,4 @@
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { allowedLiveRequest, liveOrigin as origin, livePrefix as prefix } from '../../scripts/live-test-policy.mjs';
 
 type Account = { email: string; password: string };
-type TargetAccount = Account & { id: number };
+type TargetAccount = Account & { id: number; page: Page };
 
 export const test = base.extend<{ account: Account; adminAccount: Account; adminTargets: Set<number>; targetAccount: TargetAccount }>({
     adminTargets: async ({}, use) => { await use(new Set<number>()); },
@@ -147,36 +147,21 @@ export const test = base.extend<{ account: Account; adminAccount: Account; admin
             }, target);
             if (registration.status !== 201 || registration.email !== target.email || !Number.isSafeInteger(registration.id) || registration.id < 1) throw new Error('임시 대상 회원 생성 확인 실패');
             target.id = registration.id; adminTargets.add(target.id);
-            await use(target);
+            await use({ ...target, page: targetPage });
         } finally {
             if (created && target.id) {
-                const status = await page.evaluate(async id => {
+                const status = await page.evaluate(async ({ id, password }) => {
                     const base = document.querySelector<HTMLMetaElement>('meta[name="app-base-url"]')!.content, token = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')!.content;
                     const endpoint = new URL('api/admin/users/' + id, base);
                     const read = await fetch(endpoint, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+                    if (read.status === 404) return '삭제 완료';
                     if (!read.ok) return '대상 상태 확인 실패: HTTP ' + read.status;
-                    const info = await read.json();
-                    if (info.user?.is_suspended) {
-                        const restore = await fetch(new URL(endpoint.href + '/status'), { method: 'PATCH', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token }, body: JSON.stringify({ suspended: false, reason: '자동화 검증 정리' }) });
-                        if (!restore.ok) return '정지 해제 실패: HTTP ' + restore.status;
-                    }
-                    return '확인 완료';
-                }, target.id);
-                expect(status, '임시 회원 상태 정리').toBe('확인 완료');
-                await targetPage.goto('./');
-                const deleted = await targetPage.evaluate(async ({ email, password }) => {
-                    const base = document.querySelector<HTMLMetaElement>('meta[name="app-base-url"]')!.content, meta = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')!;
-                    let session = await fetch(new URL('api/session', base), { credentials: 'same-origin', headers: { Accept: 'application/json' } });
-                    let data = await session.json(); if (typeof data.csrf_token === 'string') meta.content = data.csrf_token;
-                    if (!data.user) {
-                        const login = await fetch(new URL('api/login', base), { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': meta.content }, body: JSON.stringify({ email, password }) });
-                        data = await login.json(); if (!login.ok) return login.status; if (typeof data.csrf_token === 'string') meta.content = data.csrf_token;
-                    }
-                    if (data.user?.email !== email) return 0;
-                    return (await fetch(new URL('api/account', base), { method: 'DELETE', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': meta.content }, body: JSON.stringify({ current_password: password, confirmation: '탈퇴' }) })).status;
-                }, target);
-                expect(deleted, '임시 대상 회원 삭제').toBe(200);
-                const php = `<?php if (getcwd() !== '/home/canghun13/finance-insight-dev') exit(1); require 'vendor/autoload.php'; $app = require 'bootstrap/app.php'; $app->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap(); if (config('database.default') !== 'mysql' || Illuminate\\Support\\Facades\\DB::connection()->getDatabaseName() !== 'canghun13_finance_insight_dev') exit(2); if (! App\\Models\\User::where('id', ${adminId})->where('email', '${adminAccount.email}')->exists() || App\\Models\\User::where('id', ${target.id})->exists()) exit(3); Illuminate\\Support\\Facades\\DB::table('admin_activities')->where('actor_id', ${adminId})->where('target_id', ${target.id})->whereIn('action', ['suspend', 'restore'])->delete(); if (Illuminate\\Support\\Facades\\DB::table('admin_activities')->where('actor_id', ${adminId})->where('target_id', ${target.id})->whereIn('action', ['suspend', 'restore'])->exists()) exit(4);`;
+                    const deleted = await fetch(endpoint, { method: 'DELETE', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token }, body: JSON.stringify({ current_password: password, confirmation: '삭제' }) });
+                    if (!deleted.ok) return '삭제 실패: HTTP ' + deleted.status;
+                    return (await fetch(endpoint, { credentials: 'same-origin', headers: { Accept: 'application/json' } })).status === 404 ? '삭제 완료' : '삭제 확인 실패';
+                }, { id: target.id, password: adminAccount.password });
+                expect(status, '임시 회원 정리').toBe('삭제 완료');
+                const php = `<?php if (getcwd() !== '/home/canghun13/finance-insight-dev') exit(1); require 'vendor/autoload.php'; $app = require 'bootstrap/app.php'; $app->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap(); if (config('database.default') !== 'mysql' || Illuminate\\Support\\Facades\\DB::connection()->getDatabaseName() !== 'canghun13_finance_insight_dev') exit(2); if (! App\\Models\\User::where('id', ${adminId})->where('email', '${adminAccount.email}')->exists() || App\\Models\\User::where('id', ${target.id})->exists()) exit(3); Illuminate\\Support\\Facades\\DB::table('admin_activities')->where('actor_id', ${adminId})->where('target_id', ${target.id})->delete(); if (Illuminate\\Support\\Facades\\DB::table('admin_activities')->where('actor_id', ${adminId})->where('target_id', ${target.id})->exists()) exit(4);`;
                 const command = 'cd -P /home/canghun13/finance-insight-dev && echo ' + Buffer.from(php).toString('base64') + ' | base64 -d | php';
                 const cleanup = spawnSync('ssh', ['-i', process.env.FINANCE_INSIGHT_SSH_KEY || join(homedir(), '.ssh', 'laravel_deploy'), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', 'canghun13@ssh-canghun13.alwaysdata.net', command], { encoding: 'utf8' });
                 expect(cleanup.status, '임시 회원 활동 기록 삭제').toBe(0);

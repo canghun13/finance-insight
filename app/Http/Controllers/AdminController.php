@@ -54,6 +54,65 @@ class AdminController extends Controller
         return response()->json(['user' => $this->members()->findOrFail($id)]);
     }
 
+    public function update(Request $request, int $id)
+    {
+        if (is_string($request->input('email'))) $request->merge(['email' => mb_strtolower(trim($request->input('email')))]);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->ignore($id)],
+            'current_password' => ['required', 'string', 'current_password'],
+        ]);
+        Administration::locked(function () use ($request, $id, $data) {
+            $actor = User::findOrFail($request->user()->id);
+            abort_unless($actor->is_admin && ! $actor->is_suspended, 403);
+            $user = User::findOrFail($id);
+            if ($user->email !== $data['email']) {
+                DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+                $user->email_verified_at = null;
+            }
+            $user->name = $data['name'];
+            $user->email = $data['email'];
+            $user->save();
+            DB::table('admin_activities')->insert(['actor_id' => $actor->id, 'target_id' => $user->id, 'action' => 'update_user', 'reason' => null, 'created_at' => now()]);
+        });
+        return response()->json(['message' => '회원 정보를 수정했습니다.']);
+    }
+
+    public function role(Request $request, int $id)
+    {
+        $data = $request->validate(['is_admin' => ['required', 'boolean'], 'current_password' => ['required', 'string', 'current_password']]);
+        Administration::locked(function () use ($request, $id, $data) {
+            $actor = User::findOrFail($request->user()->id);
+            abort_unless($actor->is_admin && ! $actor->is_suspended, 403);
+            $user = User::findOrFail($id);
+            if ($user->id === $actor->id || ($data['is_admin'] && $user->is_suspended) || (! $data['is_admin'] && $user->is_admin && User::where('is_admin', true)->count() <= 1)) {
+                throw ValidationException::withMessages(['is_admin' => '해당 권한은 변경할 수 없습니다.']);
+            }
+            if ((bool) $user->is_admin === (bool) $data['is_admin']) throw ValidationException::withMessages(['is_admin' => '이미 해당 권한입니다.']);
+            $user->is_admin = $data['is_admin'];
+            $user->session_version++;
+            $user->setRememberToken(\Illuminate\Support\Str::random(60));
+            $user->save();
+            DB::table('admin_activities')->insert(['actor_id' => $actor->id, 'target_id' => $user->id, 'action' => $data['is_admin'] ? 'grant_admin' : 'revoke_admin', 'reason' => null, 'created_at' => now()]);
+        });
+        return response()->json(['message' => '권한을 변경했습니다.']);
+    }
+
+    public function destroy(Request $request, int $id)
+    {
+        $request->validate(['current_password' => ['required', 'string', 'current_password'], 'confirmation' => ['required', Rule::in(['삭제'])]]);
+        Administration::locked(function () use ($request, $id) {
+            $actor = User::findOrFail($request->user()->id);
+            abort_unless($actor->is_admin && ! $actor->is_suspended, 403);
+            $user = User::findOrFail($id);
+            if ($user->id === $actor->id || ($user->is_admin && User::where('is_admin', true)->count() <= 1)) throw ValidationException::withMessages(['confirmation' => '해당 회원은 삭제할 수 없습니다.']);
+            DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+            $user->delete();
+            DB::table('admin_activities')->insert(['actor_id' => $actor->id, 'target_id' => $id, 'action' => 'delete_user', 'reason' => null, 'created_at' => now()]);
+        });
+        return response()->json(['message' => '회원을 삭제했습니다.']);
+    }
+
     public function status(Request $request, int $id)
     {
         $data = $request->validate(['suspended' => ['required', 'boolean'], 'reason' => ['required', 'string', 'min:2', 'max:500']]);

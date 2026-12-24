@@ -21,6 +21,28 @@ class AdminManagementTest extends TestCase
         return $user;
     }
 
+    public function test_member_edit_role_and_deletion_are_guarded_and_logged(): void
+    {
+        $admin = $this->admin();
+        $target = User::factory()->create();
+        $other = User::factory()->create();
+        $this->actingAs($other)->patchJson('/api/admin/users/'.$target->id, ['name' => 'Changed', 'email' => 'changed@example.com'])->assertForbidden();
+        $this->actingAs($admin);
+        $this->patchJson('/api/admin/users/'.$target->id, ['name' => 'Changed', 'email' => $other->email, 'current_password' => 'OldPassword123'])->assertUnprocessable();
+        $this->patchJson('/api/admin/users/'.$target->id, ['name' => 'Changed', 'email' => 'changed@example.com', 'current_password' => 'bad'])->assertUnprocessable();
+        $this->patchJson('/api/admin/users/'.$target->id, ['name' => 'Changed', 'email' => 'changed@example.com', 'current_password' => 'OldPassword123'])->assertOk();
+        $this->patchJson('/api/admin/users/'.$target->id.'/role', ['is_admin' => true, 'current_password' => 'incorrect'])->assertUnprocessable();
+        $this->patchJson('/api/admin/users/'.$admin->id.'/role', ['is_admin' => false, 'current_password' => 'OldPassword123'])->assertUnprocessable();
+        $this->patchJson('/api/admin/users/'.$target->id.'/role', ['is_admin' => true, 'current_password' => 'OldPassword123'])->assertOk();
+        $this->assertDatabaseHas('users', ['id' => $target->id, 'is_admin' => true, 'session_version' => 1]);
+        $this->patchJson('/api/admin/users/'.$target->id.'/role', ['is_admin' => false, 'current_password' => 'OldPassword123'])->assertOk();
+        $this->deleteJson('/api/admin/users/'.$admin->id, ['current_password' => 'OldPassword123', 'confirmation' => '삭제'])->assertUnprocessable();
+        $this->deleteJson('/api/admin/users/'.$target->id, ['current_password' => 'incorrect', 'confirmation' => '삭제'])->assertUnprocessable();
+        $this->deleteJson('/api/admin/users/'.$target->id, ['current_password' => 'OldPassword123', 'confirmation' => '삭제'])->assertOk();
+        $this->assertDatabaseMissing('users', ['id' => $target->id]);
+        foreach (['update_user', 'grant_admin', 'revoke_admin', 'delete_user'] as $action) $this->assertDatabaseHas('admin_activities', ['actor_id' => $admin->id, 'target_id' => $target->id, 'action' => $action]);
+    }
+
     public function test_admin_endpoints_require_authentication_and_permission(): void
     {
         $this->getJson('/api/admin/dashboard')->assertUnauthorized();
