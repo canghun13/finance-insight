@@ -16,6 +16,9 @@ export async function adminRequest(base: string, path: string, token: string, pa
         });
     } catch { throw new AuthError(0, '네트워크 연결을 확인해 주세요.'); }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new AuthError(response.status, response.status === 403 ? '관리자 권한이 없습니다.' : errorMessage(response.status), data.errors ?? {});
+    if (!response.ok) {
+        const validation = response.status === 422 && Array.isArray(data.errors?.suspended) ? data.errors.suspended[0] : undefined;
+        throw new AuthError(response.status, response.status === 403 ? '관리자 권한이 없습니다.' : typeof validation === 'string' ? validation : errorMessage(response.status), data.errors ?? {});
+    }
     return data;
 }

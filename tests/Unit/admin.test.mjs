@@ -28,3 +28,9 @@ test('status updates send CSRF and do not retry on failure', async () => {
     }), error => error.status === 403);
     assert.equal(calls, 1);
 });
+
+test('status validation explains a conflicting account state', async () => {
+    await assert.rejects(adminRequest('https://example.test/dev/', 'users/5/status', 'token', {}, { suspended: true }, async () =>
+        new Response(JSON.stringify({ errors: { suspended: ['이미 해당 상태입니다.'] } }), { status: 422 })
+    ), error => error.status === 422 && error.message === '이미 해당 상태입니다.');
+});

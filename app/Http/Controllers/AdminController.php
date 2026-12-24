@@ -36,7 +36,7 @@ class AdminController extends Controller
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
         $query = $this->members();
-        if (! empty($data['search'])) {
+        if (isset($data['search']) && trim($data['search']) !== '') {
             $search = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], trim($data['search']));
             $query->where(fn ($q) => $q->whereRaw("name LIKE ? ESCAPE '!'", ['%'.$search.'%'])->orWhereRaw("email LIKE ? ESCAPE '!'", ['%'.$search.'%']));
         }
