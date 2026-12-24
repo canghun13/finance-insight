@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { AuthError, type AuthUser } from '../auth';
 import { adminRequest } from '../admin';
 import '../../css/admin.css';
@@ -19,6 +19,7 @@ const reason = ref('');
 const search = ref('');
 const status = ref('');
 const sort = ref('newest');
+const applied = ref({ search: '', status: '', sort: 'newest' });
 const page = ref(1);
 const loading = ref(false);
 const detailLoading = ref(false);
@@ -28,8 +29,40 @@ const error = ref('');
 const success = ref('');
 let generation = 0;
 let detailGeneration = 0;
-onBeforeUnmount(() => { generation++; detailGeneration++; });
+onMounted(() => window.addEventListener('popstate', restoreState));
+onBeforeUnmount(() => { generation++; detailGeneration++; window.removeEventListener('popstate', restoreState); });
 function clearDetail() { detailGeneration++; selectedId.value = null; detail.value = null; detailLoading.value = false; }
+function saveState(replace = false) {
+    if (!props.user?.is_admin) return;
+    const key = crypto.randomUUID();
+    try {
+        sessionStorage.setItem('admin-state:' + key, JSON.stringify({ userId: props.user.id, ...applied.value, detail: selectedId.value }));
+    } catch { /* The URL still preserves non-sensitive navigation. */ }
+    const url = new URL(location.href);
+    url.searchParams.set('admin_tab', tab.value);
+    if (tab.value !== 'dashboard' && page.value > 1) url.searchParams.set('admin_page', String(page.value));
+    else url.searchParams.delete('admin_page');
+    history[replace ? 'replaceState' : 'pushState']({ ...(history.state ?? {}), adminStateKey: key }, '', url);
+}
+function restoreState() {
+    if (!props.user?.is_admin || new URL(location.href).searchParams.get('view') !== 'admin') return;
+    const url = new URL(location.href);
+    const nextTab = url.searchParams.get('admin_tab');
+    tab.value = nextTab === 'users' || nextTab === 'activities' ? nextTab : 'dashboard';
+    const rawPage = url.searchParams.get('admin_page') ?? '1';
+    page.value = /^[1-9]\d{0,5}$/.test(rawPage) ? Number(rawPage) : 1;
+    let state: any = null;
+    try { state = JSON.parse(sessionStorage.getItem('admin-state:' + history.state?.adminStateKey) ?? 'null'); } catch { /* Ignore invalid session state. */ }
+    const owned = state?.userId === props.user.id;
+    search.value = owned && typeof state.search === 'string' ? state.search.slice(0, 100) : '';
+    status.value = owned && ['active', 'suspended'].includes(state.status) ? state.status : '';
+    sort.value = owned && ['newest', 'oldest', 'name'].includes(state.sort) ? state.sort : 'newest';
+    applied.value = { search: search.value, status: status.value, sort: sort.value };
+    const detailId = owned && tab.value === 'users' && Number.isSafeInteger(state.detail) && state.detail > 0 ? state.detail : null;
+    success.value = ''; error.value = ''; target.value = null; reason.value = '';
+    if (dialog.value?.open) dialog.value.close();
+    void load(detailId);
+}
 function label(action: string) {
     return ({ suspend: '계정 정지', restore: '정지 해제', grant_admin: '관리자 부여', revoke_admin: '관리자 회수' } as Record<string, string>)[action] ?? action;
 }
@@ -39,25 +72,29 @@ function report(e: unknown) {
         generation++; clearDetail(); loading.value = false; data.value = null; emit('refresh-auth');
     }
 }
-async function load() {
+async function load(detailId: number | null = null) {
     if (!props.user?.is_admin) return;
     const current = ++generation;
     clearDetail(); loading.value = true; error.value = ''; data.value = null;
     try {
-        const params: Record<string, string> = tab.value === 'users' ? { search: search.value, status: status.value, sort: sort.value, page: String(page.value) } : tab.value === 'activities' ? { page: String(page.value) } : {};
+        const params: Record<string, string> = tab.value === 'users' ? { ...applied.value, page: String(page.value) } : tab.value === 'activities' ? { page: String(page.value) } : {};
         const result = await adminRequest(base, tab.value, csrf(), params);
-        if (current === generation) data.value = result;
+        if (current === generation) {
+            data.value = result;
+            if (detailId && tab.value === 'users' && result.data?.some((member: Member) => member.id === detailId)) void show(detailId, false);
+        }
     } catch (e) { if (current === generation) report(e); }
     finally { if (current === generation) loading.value = false; }
 }
-function changeTab(next: typeof tab.value) { tab.value = next; page.value = 1; success.value = ''; void load(); }
-function filter() { page.value = 1; success.value = ''; void load(); }
+function changeTab(next: typeof tab.value) { search.value = applied.value.search; status.value = applied.value.status; sort.value = applied.value.sort; tab.value = next; page.value = 1; success.value = ''; clearDetail(); saveState(); void load(); }
+function filter() { applied.value = { search: search.value, status: status.value, sort: sort.value }; page.value = 1; success.value = ''; clearDetail(); saveState(); void load(); }
 function resetFilters() { search.value = ''; status.value = ''; sort.value = 'newest'; filter(); }
-function turn(next: number) { page.value = next; void load(); }
-async function show(id: number) {
-    if (selectedId.value === id) { clearDetail(); return; }
+function turn(next: number) { page.value = next; clearDetail(); saveState(); void load(); }
+async function show(id: number, record = true) {
+    if (selectedId.value === id) { clearDetail(); if (record) saveState(); return; }
     const current = ++detailGeneration;
     selectedId.value = id; detailLoading.value = true; error.value = ''; detail.value = null;
+    if (record) saveState();
     try { const result = await adminRequest(base, `users/${id}`, csrf()); if (current === detailGeneration) detail.value = result.user; }
     catch (e) { if (current === detailGeneration) report(e); }
     finally { if (current === detailGeneration) detailLoading.value = false; }
@@ -75,7 +112,7 @@ async function save() {
 }
 watch([() => props.user?.id, () => props.user?.is_admin], () => {
     generation++; clearDetail(); data.value = null; loading.value = false;
-    if (props.user?.is_admin) void load();
+    if (props.user?.is_admin) restoreState();
 }, { immediate: true });
 </script>
 
