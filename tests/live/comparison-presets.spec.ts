@@ -1,0 +1,34 @@
+import { test, expect } from './fixtures';
+
+test('실제 분기 비교 조건 기업 순서 변경·덮어쓰기·복원', async ({ page, account }) => {
+    void account;
+    await page.goto('./?view=compare&compare_codes=00126380%2C00164779&compare_mode=quarter&compare_scope=CFS&compare_year=2025&compare_basis=quarter&compare_metric=revenue');
+    const list = page.getByRole('list', { name: '선택한 기업' });
+    await expect(list.locator('li')).toHaveCount(2);
+    await page.getByRole('button', { name: '조건 저장', exact: true }).click();
+    await page.getByLabel('조건 이름').fill('자동화 비교');
+    const created = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/api/comparison-presets') && r.request().method() === 'POST');
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    expect((await created).status()).toBe(201);
+    await expect(page.getByRole('option', { name: '자동화 비교' })).toHaveCount(1);
+    await page.getByRole('button', { name: '삼성전자 제거' }).click();
+    await page.locator('#compare-company-search').fill('삼성전자');
+    await page.getByRole('option', { name: /삼성전자/ }).first().click();
+    await expect(list.locator('li').first()).toContainText('SK하이닉스');
+    await page.getByLabel('실적 기준').selectOption('cumulative');
+    await page.getByLabel('표시 지표').selectOption('profit');
+    await page.getByLabel('저장된 비교 조건').selectOption({ label: '자동화 비교' });
+    await page.getByRole('button', { name: '조건 관리', exact: true }).click();
+    const updated = page.waitForResponse(r => /\/api\/comparison-presets\/[0-9]+$/.test(new URL(r.url()).pathname) && r.request().method() === 'PUT');
+    await page.getByRole('button', { name: '덮어쓰기', exact: true }).click();
+    expect((await updated).status()).toBe(200);
+    await expect(page.getByText('조건을 덮어썼습니다.', { exact: true })).toBeVisible();
+    await page.getByLabel('표시 지표').selectOption('revenue');
+    await page.getByRole('button', { name: '불러오기', exact: true }).click();
+    await expect(page.getByLabel('표시 지표')).toHaveValue('profit');
+    await expect(page.getByLabel('실적 기준')).toHaveValue('cumulative');
+    await expect(list.locator('li').first()).toContainText('SK하이닉스');
+    await expect.poll(() => new URL(page.url()).searchParams.get('compare_codes')).toBe('00164779,00126380');
+    await page.reload();
+    await expect(page.getByRole('option', { name: '자동화 비교' })).toHaveCount(1);
+});

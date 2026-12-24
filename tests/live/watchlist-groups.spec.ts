@@ -1,0 +1,32 @@
+import { test, expect } from './fixtures';
+
+test('실제 관심기업과 그룹 생성·이름 변경·이동·복원·정리', async ({ page, account }) => {
+    void account;
+    await page.goto('./?view=companies');
+    await page.getByLabel('기업명 또는 종목코드', { exact: true }).fill('삼성전자');
+    await page.getByRole('region', { name: '기업 검색 조건' }).getByRole('button', { name: '검색' }).click();
+    const add = page.getByRole('button', { name: '삼성전자 관심기업 등록', exact: true });
+    await add.click();
+    await expect(page.getByRole('button', { name: '삼성전자 관심기업 해제', exact: true })).toBeVisible();
+    await page.goto('./?view=watchlist');
+    await page.getByRole('button', { name: '+ 그룹 만들기' }).click();
+    await page.getByLabel('새 그룹 이름').fill('자동화 그룹');
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    await expect(page.getByRole('button', { name: '자동화 그룹 0' })).toBeVisible();
+    await page.getByRole('button', { name: '미분류 1' }).click();
+    await page.getByLabel('삼성전자 그룹').selectOption({ label: '자동화 그룹' });
+    await expect(page.getByRole('button', { name: '자동화 그룹 1' })).toBeVisible();
+    await page.getByRole('button', { name: '자동화 그룹 1' }).click();
+    await page.getByRole('button', { name: '이름 변경', exact: true }).click();
+    await page.getByLabel('그룹 이름 변경').fill('자동화 변경');
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    await expect(page.getByRole('button', { name: '자동화 변경 1' })).toHaveAttribute('aria-pressed', 'true');
+    await page.reload();
+    await expect(page.getByRole('button', { name: '자동화 변경 1' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByLabel('삼성전자 그룹')).toBeVisible();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: '삭제', exact: true }).click();
+    await expect(page.getByRole('button', { name: '미분류 1' })).toBeVisible();
+    await page.getByLabel('삼성전자 관심기업 해제').click();
+    await expect(page.getByText('아직 등록한 관심기업이 없습니다')).toBeVisible();
+});

@@ -1,0 +1,31 @@
+import { test, expect } from './fixtures';
+
+test('실제 연간 스크리너 최초 조회·조건 저장·복원과 CSV', async ({ page, account }) => {
+    void account;
+    await page.goto('./?view=screener');
+    await expect(page.getByRole('heading', { name: '재무 스크리너', exact: true })).toBeVisible();
+    await page.getByLabel('사업연도').fill('2025');
+    await page.getByRole('textbox', { name: '기업명 또는 종목코드', exact: true }).fill('삼성전자');
+    const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/api/financial-screener') && r.request().method() === 'GET');
+    await page.getByRole('button', { name: '조회', exact: true }).click();
+    expect((await response).status()).toBe(200);
+    await expect(page).toHaveURL(/screen_q=/);
+    await page.getByRole('button', { name: '조건 저장', exact: true }).click();
+    await page.getByLabel('조건 이름', { exact: true }).fill('자동화 연간 조건');
+    const saved = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/api/screener-presets') && r.request().method() === 'POST');
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    expect((await saved).status()).toBe(201);
+    await expect(page.getByRole('option', { name: '자동화 연간 조건' })).toHaveCount(1);
+    await page.getByRole('combobox', { name: '기간', exact: true }).selectOption('quarter');
+    await page.getByRole('button', { name: '조회', exact: true }).click();
+    await page.getByLabel('저장된 조건').selectOption({ label: '자동화 연간 조건' });
+    await page.getByRole('button', { name: '불러오기', exact: true }).click();
+    await expect(page.getByRole('combobox', { name: '기간', exact: true })).toHaveValue('annual');
+    await expect(page.getByRole('textbox', { name: '기업명 또는 종목코드', exact: true })).toHaveValue('삼성전자');
+    await expect(page).toHaveURL(/screen_mode=annual/);
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: '전체 결과 CSV 다운로드' }).click();
+    expect((await download).suggestedFilename()).toBe('financial-screener.csv');
+    await page.reload();
+    await expect(page.getByRole('option', { name: '자동화 연간 조건' })).toHaveCount(1);
+});

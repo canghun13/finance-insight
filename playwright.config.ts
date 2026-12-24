@@ -9,7 +9,7 @@ export default defineConfig({
     fullyParallel: true,
     retries: 0,
     reporter: [['list'], ['html', { open: 'never' }]],
-    use: { baseURL, channel, trace: 'retain-on-failure', screenshot: 'only-on-failure', serviceWorkers: 'block' },
+    use: { baseURL, channel, trace: 'off', screenshot: 'off', serviceWorkers: 'block' },
     projects: [
         { name: 'desktop-chromium', use: { ...devices['Desktop Chrome'] } },
         { name: 'mobile-chromium', use: { ...devices['Pixel 7'] } },
