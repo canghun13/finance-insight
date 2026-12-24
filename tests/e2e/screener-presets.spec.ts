@@ -1,5 +1,47 @@
 import { test, expect } from './fixtures';
 
+test('연간과 분기 재무 필터를 문자열로 저장하고 복원한다', async ({ page }) => {
+	let presets: { id: number; name: string; version: number; conditions: Record<string, string> }[] = [];
+	await page.route('**/api/**', async route => {
+		const url = new URL(route.request().url()), path = url.pathname, method = route.request().method();
+		if (path.endsWith('/api/session')) return route.fulfill({ json: { user: { id: 1, name: '테스트', email: 'test@example.test' } } });
+		if (path.endsWith('/api/watchlist')) return route.fulfill({ json: { companies: [] } });
+		if (path.endsWith('/api/screener-presets') && method === 'GET') return route.fulfill({ json: { presets } });
+		if (path.endsWith('/api/screener-presets') && method === 'POST') { presets.push({ id: presets.length + 1, version: 1, ...route.request().postDataJSON() }); return route.fulfill({ status: 201, json: {} }); }
+		if (path.endsWith('/api/financial-screener') || path.endsWith('/api/quarterly-screener')) return route.fulfill({ json: { data: [], pagination: { page: 1, last_page: 1, total: 0 }, coverage: { count: 0, active_companies: 0, incomplete: 0, oldest: null, newest: null, latest_run: null } } });
+		return route.abort();
+	});
+	await page.goto('./?view=screener');
+	await page.getByText('재무 조건 설정').click();
+	const fields = [['revenue', '매출액', '원'], ['operating', '영업이익', '원'], ['profit', '당기순이익', '원'], ['roe', 'ROE', '%'], ['roa', 'ROA', '%'], ['net_margin', '순이익률', '%'], ['debt_ratio', '부채비율', '%'], ['current_ratio', '유동비율', '%'], ['revenue_growth', '매출액 증가율', '%'], ['operating_growth', '영업이익 증가율', '%'], ['profit_growth', '당기순이익 증가율', '%']] as const;
+	for (const [, label, unit] of fields) {
+		const group = page.getByRole('group', { name: label + ' (' + unit + ')' });
+		await group.getByLabel('최소').fill(unit === '원' ? '-1' : '-5.25');
+		await group.getByLabel('최대').fill(unit === '원' ? '99999999999999999' : '0');
+	}
+	await page.getByRole('button', { name: '조회', exact: true }).click();
+	await page.getByRole('button', { name: '조건 저장', exact: true }).click();
+	await page.getByLabel('조건 이름', { exact: true }).fill('연간 필터');
+	await page.getByRole('button', { name: '저장', exact: true }).click();
+	await expect.poll(() => presets.length).toBe(1);
+	for (const [field, , unit] of fields) {
+		expect(presets[0]!.conditions[field + '_min']).toBe(unit === '원' ? '-1' : '-5.25');
+		expect(presets[0]!.conditions[field + '_max']).toBe(unit === '원' ? '99999999999999999' : '0');
+	}
+	await page.getByRole('combobox', { name: '기간', exact: true }).selectOption('quarter');
+	await page.getByRole('group', { name: '영업이익률 (%)' }).getByLabel('최소').fill('0.25');
+	await page.getByRole('button', { name: '조회', exact: true }).click();
+	await page.getByRole('button', { name: '조건 저장', exact: true }).click();
+	await page.getByLabel('조건 이름', { exact: true }).fill('분기 필터');
+	await page.getByRole('button', { name: '저장', exact: true }).click();
+	await expect.poll(() => presets.length).toBe(2);
+	expect(presets[1]!.conditions.operating_margin_min).toBe('0.25');
+	await page.getByLabel('저장된 조건').selectOption('1');
+	await page.getByRole('button', { name: '불러오기', exact: true }).click();
+	await expect(page.getByRole('group', { name: 'ROE (%)' }).getByLabel('최소')).toHaveValue('-5.25');
+	await expect(page.getByRole('group', { name: '매출액 (원)' }).getByLabel('최대')).toHaveValue('99999999999999999');
+});
+
 test('저장 응답 유실 시 서버 목록으로 복구한다', async ({ page }) => {
     let presets: { id: number; name: string; version: number; conditions: Record<string, string> }[] = [];
     let posts = 0;
