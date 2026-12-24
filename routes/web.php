@@ -8,6 +8,7 @@ use App\Http\Middleware\VerifySessionPassword;
 use App\Http\Controllers\WatchlistController;
 use App\Http\Controllers\WatchlistGroupController;
 use App\Http\Controllers\WatchlistDisclosureController;
+use App\Http\Controllers\ScreenerPresetController;
 use App\Http\Middleware\PreventAuthCaching;
 use Illuminate\Support\Facades\Route;
 
@@ -22,6 +23,10 @@ Route::prefix('api')->middleware(PreventAuthCaching::class)->group(function () {
     Route::middleware(['auth', VerifySessionPassword::class])->group(function () {
         Route::post('/logout', [AuthController::class, 'logout']);
         Route::get('/me', [AuthController::class, 'me']);
+        Route::get('/screener-presets', [ScreenerPresetController::class, 'index']);
+        Route::post('/screener-presets', [ScreenerPresetController::class, 'store']);
+        Route::put('/screener-presets/{id}', [ScreenerPresetController::class, 'update'])->whereNumber('id');
+        Route::delete('/screener-presets/{id}', [ScreenerPresetController::class, 'destroy'])->whereNumber('id');
         Route::patch('/account', [AccountController::class, 'update'])->middleware('throttle:account');
         Route::put('/account/password', [AccountController::class, 'password'])->middleware('throttle:account');
         Route::delete('/account', [AccountController::class, 'destroy'])->middleware('throttle:account');
