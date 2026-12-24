@@ -51,6 +51,7 @@ function restoreCompany() {
     const code = params.get('company');
     selectedCompany.value = code && /^\d{8}$/.test(code) ? { corp_code: code, corp_name: code, stock_code: '' } : null;
 }
+restoreCompany();
 function selectCompany(company: Company) {
     const url = new URL(window.location.href);
     url.searchParams.set('company', company.corp_code);
@@ -75,7 +76,7 @@ onMounted(() => {
         url.searchParams.delete('email_verified');
         history.replaceState(history.state, '', url);
     }
-    restoreCompany(); window.addEventListener('popstate', restoreCompany);
+    window.addEventListener('popstate', restoreCompany);
 });
 onBeforeUnmount(() => window.removeEventListener('popstate', restoreCompany));
 watch(menuOpen, (open) => {

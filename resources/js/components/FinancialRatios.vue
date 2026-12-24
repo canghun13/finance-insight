@@ -3,18 +3,21 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { calculateRatios, createAnnualLoader, type AnnualResult, type AnnualYear, type RatioKey } from '../financialRatios';
 import FinancialChart from './FinancialChart.vue';
 import MetricCard from './MetricCard.vue';
+import type { TrendYear } from '../financialTrends';
 
-const props = defineProps<{ corpCode: string; year: string; scope: string; report: string; financials: AnnualResult | null; financeLoading: boolean; trendLoading: boolean }>();
+const props = defineProps<{ corpCode: string; year: string; scope: string; report: string; financials: AnnualResult | null; financeLoading: boolean; trendLoading: boolean; trends: TrendYear[] | null; trendError: string }>();
+const emit = defineEmits<{ retry: [] }>();
 const state = ref<{ loading: boolean; years: AnnualYear[] }>({ loading: false, years: [] });
-const attempt = ref(0);
 const loader = createAnnualLoader(value => { state.value = value; });
-watch([() => props.corpCode, () => props.year, () => props.scope, () => props.report, () => props.financials, () => props.financeLoading, () => props.trendLoading, attempt], () => {
+watch([() => props.corpCode, () => props.year, () => props.scope, () => props.report, () => props.financials, () => props.financeLoading, () => props.trendLoading, () => props.trends, () => props.trendError], () => {
     loader.cancel();
     state.value = { loading: true, years: [] };
     if (props.financeLoading || props.trendLoading) return;
     const base = document.querySelector<HTMLMetaElement>('meta[name="app-base-url"]')?.content;
     if (!base) { state.value = { loading: false, years: [{ year: Number(props.year), status: 'error', data: null, stale: false }] }; return; }
-    void loader.load(base, props.corpCode, Number(props.year), props.scope, props.report === '11011' ? props.financials : null);
+    const shared: AnnualYear[] = (props.trends ?? []).map(item => ({ year: item.year, status: item.error ? 'error' : item.data?.length ? 'ok' : 'empty', data: item.data, stale: item.meta.stale }));
+    if (props.trendError && !shared.length) shared.push({ year: Number(props.year), status: 'error', data: null, stale: false });
+    void loader.load(base, props.corpCode, Number(props.year), props.scope, props.report === '11011' ? props.financials : null, fetch, shared);
 }, { immediate: true });
 onBeforeUnmount(loader.cancel);
 
@@ -52,7 +55,7 @@ function series(keys: RatioKey[]) {
         <div class="section-heading"><div><h2 id="ratios-title">재무비율 분석</h2><p>{{ year }}년 사업보고서 기준 · {{ scope === 'CFS' ? '연결' : '별도' }} · 비율은 연간 기준으로 계산합니다.</p></div></div>
         <p v-if="state.loading" class="panel financial-message" role="status">연간 재무비율을 계산하는 중입니다.</p>
         <template v-else>
-            <p v-if="failedYears.length" class="panel financial-message" role="alert">{{ failedYears.join(', ') }}년 연간 자료를 불러오지 못했습니다. 해당 연도와 전년 비교가 필요한 일부 지표는 표시되지 않습니다. <button type="button" class="retry-button" @click="attempt++">다시 시도</button></p>
+            <p v-if="failedYears.length" class="panel financial-message" role="alert">{{ failedYears.join(', ') }}년 연간 자료를 불러오지 못했습니다. 해당 연도와 전년 비교가 필요한 일부 지표는 표시되지 않습니다. <button type="button" class="retry-button" @click="emit('retry')">다시 시도</button></p>
             <p v-if="stale" class="financial-message stale-label">이전 저장 자료가 포함되어 있습니다.</p>
             <p v-if="!hasValues && !failedYears.length" class="panel financial-message" role="status">계산할 수 있는 연간 재무자료가 없습니다.</p>
             <template v-else>

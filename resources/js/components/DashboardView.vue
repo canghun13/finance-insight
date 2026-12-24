@@ -98,7 +98,7 @@ watch([() => props.selectedCompany?.corp_code, profileAttempt], async ([code]) =
     } finally { if (sequence === profileSequence) profileLoading.value = false; }
 }, { immediate: true });
 
-watch([() => props.selectedCompany?.corp_code, scope, trendAttempt], async ([code]) => {
+watch([() => props.selectedCompany?.corp_code, scope, year, report, trendAttempt], async ([code]) => {
     const sequence = ++trendSequence;
     trendAbort?.abort(); trends.value = null; trendError.value = '';
     if (!code) { trendLoading.value = false; return; }
@@ -106,6 +106,8 @@ watch([() => props.selectedCompany?.corp_code, scope, trendAttempt], async ([cod
     try {
         const url = apiUrl(`api/companies/${encodeURIComponent(code)}/financial-trends`);
         url.searchParams.set('scope', scope.value);
+        url.searchParams.set('include_bs', '1');
+        if (report.value === '11011') url.searchParams.set('exclude_year', year.value);
         const result = await get<{ data: TrendYear[] }>(url, trendAbort.signal);
         if (sequence === trendSequence) trends.value = result.data;
     } catch {
@@ -113,7 +115,17 @@ watch([() => props.selectedCompany?.corp_code, scope, trendAttempt], async ([cod
     } finally { if (sequence === trendSequence) trendLoading.value = false; }
 }, { immediate: true });
 
-const points = computed(() => buildTrendPoints(trends.value ?? []));
+const sharedTrends = computed<TrendYear[]>(() => {
+    const result = [...(trends.value ?? [])];
+    const selectedYear = Number(year.value);
+    if (report.value === '11011' && selectedYear >= currentYear - 5 && selectedYear < currentYear && !financeLoading.value) {
+        if (financials.value) result.push({ year: selectedYear, ...financials.value });
+        else if (financeError.value) result.push({ year: selectedYear, data: null, meta: { fetched_at: '', stale: false }, error: { code: 'request_failed' } });
+    }
+    return result.sort((a, b) => a.year - b.year);
+});
+const points = computed(() => buildTrendPoints(sharedTrends.value));
+const failedTrendYears = computed(() => sharedTrends.value.filter(item => item.error).map(item => item.year));
 const hasTrend = computed(() => points.value.some(point => [point.revenue, point.operating, point.profit, point.margin].some(value => value !== null)));
 const trendLabels = computed(() => points.value.map(point => `${point.year}년`));
 const revenueSeries = computed(() => [{ label: '매출액', values: points.value.map(p => p.revenue), exact: points.value.map(p => p.revenueText), color: '#547da9' }]);
@@ -184,12 +196,11 @@ function website(url: string | null | undefined): string | null {
             <section class="financial-controls panel" aria-labelledby="financial-title"><div class="panel-heading"><div><h2 id="financial-title">재무제표 조회</h2><p>공시 보고서 기준으로 조회합니다.</p></div></div><div class="control-grid"><label>사업연도<select v-model="year"><option v-for="item in years" :key="item" :value="item">{{ item }}년</option></select></label><label>보고서<select v-model="report"><option value="11011">사업보고서</option><option value="11013">1분기보고서</option><option value="11012">반기보고서</option><option value="11014">3분기보고서</option></select></label><label>재무제표<select v-model="scope"><option value="CFS">연결재무제표</option><option value="OFS">별도재무제표</option></select></label></div></section>
             <div class="section-heading"><div><h2>주요 재무지표</h2><p>명확히 식별되는 계정만 표시합니다. {{ quarterly ? '분·반기 손익은 누적 기준입니다.' : '' }}</p></div><span class="section-meta">{{ scope === 'CFS' ? '연결' : '별도' }} · {{ year }}년</span></div>
             <section class="metrics-grid" aria-label="주요 재무지표"><MetricCard v-for="item in metrics" :key="item.label" v-bind="item" :description="item.label === '영업이익률' ? '영업이익 ÷ 매출액' : '공시 원문 통화 기준'" /></section>
-            <FinancialRatios :corp-code="selectedCompany.corp_code" :year="year" :scope="scope" :report="report" :financials="financials" :finance-loading="financeLoading" :trend-loading="trendLoading" />
+            <FinancialRatios :corp-code="selectedCompany.corp_code" :year="year" :scope="scope" :report="report" :financials="financials" :finance-loading="financeLoading" :trend-loading="trendLoading" :trends="sharedTrends" :trend-error="trendError" @retry="trendAttempt++; financeAttempt++" />
             <div class="statement-tabs" aria-label="재무 추이 기간"><button type="button" :class="{ active: trendMode === 'annual' }" :aria-pressed="trendMode === 'annual'" @click="trendMode = 'annual'">연간</button><button type="button" :class="{ active: trendMode === 'quarter' }" :aria-pressed="trendMode === 'quarter'" @click="trendMode = 'quarter'">분기</button></div><QuarterlyPanel v-if="trendMode === 'quarter'" :companies="[selectedCompany]" :scope="scope" /><section v-else class="panel trends-panel" aria-labelledby="trends-title"><div class="panel-heading"><div><h2 id="trends-title">연간 재무 추이</h2><p>최근 5개 사업연도 · 사업보고서 · {{ scope === 'CFS' ? '연결' : '별도' }}</p></div><span class="subtle-badge">Open DART</span></div><div class="panel-actions"><button type="button" class="compare-button secondary" :disabled="trendLoading || !hasTrend" @click="exportTrends">재무 추이 CSV 다운로드</button></div>
                 <p v-if="trendLoading" class="financial-message" role="status">연간 재무 추이를 불러오는 중입니다.</p>
                 <p v-else-if="trendError" class="financial-message" role="alert">{{ trendError }} <button type="button" class="retry-button" @click="trendAttempt++">다시 시도</button></p>
-                <p v-else-if="!hasTrend" class="financial-message" role="status">표시할 연간 재무 추이가 없습니다. 공시되지 않았거나 식별 가능한 자료가 없을 수 있습니다.</p>
-                <template v-else><p v-if="trends?.some(item => item.meta.stale)" class="financial-message stale-label">일부 연도에 이전 저장 자료가 포함되어 있습니다.</p><p v-if="points.some(point => point.omittedCurrency)" class="financial-message">원화가 아닌 금액 또는 통화가 확인되지 않은 금액은 차트와 표에서 제외했습니다.</p>
+                <template v-else><p v-if="failedTrendYears.length" class="financial-message" role="alert">{{ failedTrendYears.join(', ') }}년 자료를 조회하지 못했습니다. <button type="button" class="retry-button" @click="trendAttempt++; financeAttempt++">다시 시도</button></p><p v-if="!hasTrend && !failedTrendYears.length" class="financial-message" role="status">표시할 연간 재무 추이가 없습니다. 공시되지 않았거나 식별 가능한 자료가 없을 수 있습니다.</p><p v-if="sharedTrends.some(item => item.meta.stale)" class="financial-message stale-label">일부 연도에 이전 저장 자료가 포함되어 있습니다.</p><p v-if="points.some(point => point.omittedCurrency)" class="financial-message">원화가 아닌 금액 또는 통화가 확인되지 않은 금액은 차트와 표에서 제외했습니다.</p>
                     <div class="trends-grid"><FinancialChart title="매출액" unit="억원 · 그래프 근삿값" kind="bar" :labels="trendLabels" :series="revenueSeries" /><FinancialChart title="이익 비교" unit="억원 · 그래프 근삿값" kind="bar" :labels="trendLabels" :series="profitSeries" /><FinancialChart title="영업이익률" unit="%" kind="line" :labels="trendLabels" :series="marginSeries" /></div>
                     <div class="statement-scroll" tabindex="0" aria-label="연간 재무 추이 표 가로 스크롤"><table><caption>연간 재무 추이 원문 금액 · —는 자료 없음</caption><thead><tr><th scope="col">사업연도</th><th scope="col">매출액</th><th scope="col">영업이익</th><th scope="col">당기순이익</th><th scope="col">영업이익률</th></tr></thead><tbody><tr v-for="point in points" :key="point.year"><th scope="row">{{ point.year }}년</th><td>{{ point.revenueText }}</td><td>{{ point.operatingText }}</td><td>{{ point.profitText }}</td><td>{{ point.marginText }}</td></tr></tbody></table></div>
                 </template>
