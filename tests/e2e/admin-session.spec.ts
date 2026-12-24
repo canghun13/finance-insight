@@ -1,5 +1,40 @@
 import { test, expect } from './fixtures';
 
+test('관리자 탭과 검색 및 상세가 새로고침과 이력에서 복원된다', async ({ page }) => {
+    const member = { id: 2, name: '테스트 회원', email: 'private@example.test', is_admin: false, is_suspended: false, created_at: '2026-01-01', watchlist_count: 0 };
+    const searches: string[] = [];
+    await page.route('**/api/**', async route => {
+        const url = new URL(route.request().url());
+        if (route.request().method() !== 'GET') return route.abort();
+        if (url.pathname.endsWith('/api/session')) return route.fulfill({ json: { user: { id: 1, name: '관리자', email: 'admin@example.test', is_admin: true } } });
+        if (url.pathname.endsWith('/api/admin/dashboard')) return route.fulfill({ json: { total: 1, active: 1, suspended: 0, recent: [] } });
+        if (url.pathname.endsWith('/api/admin/users')) { searches.push(url.searchParams.get('search') ?? ''); return route.fulfill({ json: { data: [member], total: 1, current_page: 1, last_page: 1 } }); }
+        if (url.pathname.endsWith('/api/admin/users/2')) return route.fulfill({ json: { user: member } });
+        if (url.pathname.endsWith('/api/admin/activities')) return route.fulfill({ json: { data: [], current_page: 1, last_page: 1 } });
+        if (url.pathname.endsWith('/api/watchlist')) return route.fulfill({ json: { companies: [] } });
+        return route.abort();
+    });
+    await page.goto('./?view=admin');
+    await page.getByRole('button', { name: '회원 관리', exact: true }).click();
+    await page.getByLabel('이름 또는 이메일').fill('private@example.test');
+    await page.locator('.admin-filters').getByRole('button', { name: '검색', exact: true }).click();
+    await expect.poll(() => searches.at(-1)).toBe('private@example.test');
+    expect(page.url()).not.toContain('private');
+    await page.getByRole('button', { name: '상세', exact: true }).click();
+    await expect(page.getByText('회원 상세 #2')).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel('이름 또는 이메일')).toHaveValue('private@example.test');
+    await expect(page.getByText('회원 상세 #2')).toBeVisible();
+    await page.getByRole('button', { name: '활동 기록', exact: true }).click();
+    await expect(page).toHaveURL(/admin_tab=activities/);
+    await page.goBack();
+    await expect(page.getByText('회원 상세 #2')).toBeVisible();
+    await page.goForward();
+    await expect(page.getByText('관리 활동 기록이 없습니다.')).toBeVisible();
+    await page.goto('./?view=admin&admin_tab=users');
+    await expect(page.getByLabel('이름 또는 이메일')).toHaveValue('');
+});
+
 test('인증 갱신 시 회원 상세를 유지하고 관리자 권한이 사라지면 숨긴다', async ({ page }) => {
     const admin = { id: 1, name: '관리자', email: 'admin@example.test', is_admin: true };
     const member = { id: 2, name: '테스트 회원', email: 'member@example.test', is_admin: false, is_suspended: false, created_at: '2026-01-01', watchlist_count: 0 };
