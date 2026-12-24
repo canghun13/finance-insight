@@ -36,7 +36,7 @@ export function useAuth() {
         try {
             const result = await request(mode, data);
             user.value = result.user ?? null;
-            notice.value = '';
+            notice.value = result.verification_mail_sent === false ? '인증 메일을 보내지 못했습니다. 인증 안내 화면에서 다시 요청해 주세요.' : '';
         } finally { changing = false; checking.value = false; }
     }
     async function logout() {

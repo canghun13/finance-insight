@@ -27,7 +27,13 @@ class AuthController extends Controller
         ]);
 
         try {
-            $user = DB::transaction(fn () => User::create($data));
+            $user = DB::transaction(function () use ($data) {
+                $user = new User($data);
+                $user->email_verification_required = true;
+                $user->email_verification_nonce = \Illuminate\Support\Str::random(64);
+                $user->save();
+                return $user;
+            });
         } catch (QueryException $exception) {
             if (in_array((string) $exception->getCode(), ['23000', '23505'], true) && User::where('email', $data['email'])->exists()) {
                 throw ValidationException::withMessages(['email' => '이미 사용 중인 이메일입니다.']);
@@ -42,7 +48,10 @@ class AuthController extends Controller
         $request->session()->put('auth_password_hash', $user->getAuthPassword());
         $request->session()->put('auth_session_version', $user->session_version);
 
-        return $this->userResponse($request, 201);
+        $mailSent = true;
+        try { $user->sendEmailVerificationNotification(); } catch (\Throwable $exception) { $mailSent = false; }
+
+        return $this->userResponse($request, 201, $mailSent);
     }
 
     public function login(Request $request): JsonResponse
@@ -86,13 +95,14 @@ class AuthController extends Controller
             : response()->json(['user' => null, 'csrf_token' => $request->session()->token()]);
     }
 
-    private function userResponse(Request $request, int $status = 200): JsonResponse
+    private function userResponse(Request $request, int $status = 200, ?bool $mailSent = null): JsonResponse
     {
         $user = $request->user();
 
         return response()->json([
-            'user' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'is_admin' => $user->is_admin],
+            'user' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'is_admin' => $user->is_admin, 'verification_pending' => $user->email_verification_required && ! $user->hasVerifiedEmail()],
             'csrf_token' => $request->session()->token(),
+            'verification_mail_sent' => $mailSent,
         ], $status);
     }
 

@@ -32,6 +32,8 @@ class AccountController extends Controller
                 if ($user->email !== $data['email']) {
                     DB::table('password_reset_tokens')->where('email', $user->email)->delete();
                     $user->email_verified_at = null;
+                    $user->email_verification_required = true;
+                    $user->email_verification_nonce = \Illuminate\Support\Str::random(64);
                 }
                 $user->name = $data['name'];
                 $user->email = $data['email'];
@@ -93,6 +95,6 @@ class AccountController extends Controller
     {
         $user = $request->user();
 
-        return response()->json(['user' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'is_admin' => $user->is_admin], 'csrf_token' => $request->session()->token()]);
+        return response()->json(['user' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email, 'is_admin' => $user->is_admin, 'verification_pending' => $user->email_verification_required && ! $user->hasVerifiedEmail()], 'csrf_token' => $request->session()->token()]);
     }
 }
