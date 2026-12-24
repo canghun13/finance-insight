@@ -1,3 +1,4 @@
+
 <x-mail::layout>
 {{-- Header --}}
 <x-slot:header>
@@ -7,7 +8,27 @@
 </x-slot:header>
 
 {{-- Body --}}
-{!! $slot !!}
+<style>
+    .notification-body h1 {
+        text-align: center;
+        margin: 0 0 20px;
+        line-height: 1.5;
+    }
+
+    .notification-body p {
+        text-align: center;
+        margin: 0 0 14px;
+        line-height: 1.7;
+    }
+
+    .notification-body .action {
+        margin: 24px auto;
+    }
+</style>
+
+<div class="notification-body" style="text-align: center;">
+{!! \Illuminate\Mail\Markdown::parse($slot) !!}
+</div>
 
 {{-- Subcopy --}}
 @isset($subcopy)

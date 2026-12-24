@@ -126,3 +126,92 @@
 .admin-page .admin-activity > .admin-badge {
     justify-self: start;
 }
+
+/* Member detail management */
+.admin-page .admin-detail-section {
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid #e5ecf2;
+}
+
+.admin-page .admin-detail-section h3 {
+    margin: 0 0 14px;
+    color: #25496d;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.admin-page .admin-edit-form {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    align-items: end;
+    max-width: 900px;
+    margin: 0;
+}
+
+.admin-page .admin-edit-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.admin-page .admin-edit-form input {
+    width: 100%;
+    min-width: 0;
+    height: 42px;
+    box-sizing: border-box;
+    font-size: 13px;
+}
+
+.admin-page .admin-edit-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: flex-start;
+}
+
+.admin-page .admin-detail-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.admin-page .admin-edit-actions .admin-button,
+.admin-page .admin-detail-actions .admin-button {
+    width: auto;
+    min-height: 40px;
+    padding: 0 16px;
+}
+
+@media (max-width: 767px) {
+    .admin-page .admin-detail {
+        margin: 0 8px 12px;
+        padding: 16px;
+    }
+
+    .admin-page .admin-detail-section {
+        margin-top: 20px;
+        padding-top: 16px;
+    }
+
+    .admin-page .admin-edit-form {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 14px;
+    }
+
+    .admin-page .admin-detail-actions {
+        flex-direction: column;
+    }
+
+    .admin-page .admin-edit-actions .admin-button,
+    .admin-page .admin-detail-actions .admin-button {
+        width: 100%;
+    }
+    
+    .admin-page .admin-detail dl > div:nth-child(2) {
+        grid-column: 1 / -1;
+    }
+}
