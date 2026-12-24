@@ -22,9 +22,16 @@ class WatchlistDisclosureController extends Controller
             'corp_code' => ['sometimes', 'required', 'string', 'regex:/\A[0-9]{8}\z/'],
             'type' => ['sometimes', 'required', 'string', 'in:A,B,C,D,E,F,G,H,I,J'],
             'page' => ['sometimes', 'required', 'integer', 'min:1', 'max:10'],
+            'group' => ['sometimes', 'required', 'regex:/\A(?:ungrouped|[1-9][0-9]*)\z/'],
         ])->validate();
-        $companies = DB::table('watchlists')->join('companies', 'companies.id', '=', 'watchlists.company_id')
-            ->where('watchlists.user_id', $request->user()->id)->orderBy('companies.corp_code')
+        if (isset($input['group']) && $input['group'] !== 'ungrouped' && ! DB::table('watchlist_groups')->where('user_id', $request->user()->id)->where('id', $input['group'])->exists()) abort(404);
+        $query = DB::table('watchlists')->join('companies', 'companies.id', '=', 'watchlists.company_id')
+            ->where('watchlists.user_id', $request->user()->id);
+        if (isset($input['group'])) {
+            if ($input['group'] === 'ungrouped') $query->whereNull('watchlists.group_id');
+            else $query->where('watchlists.group_id', $input['group']);
+        }
+        $companies = $query->orderBy('companies.corp_code')
             ->get(['companies.id', 'companies.corp_code', 'companies.corp_name', 'companies.stock_code', 'companies.is_active'])->keyBy('corp_code');
         if (isset($input['corp_code']) && ! $companies->has($input['corp_code'])) abort(404);
         $page = (int) ($input['page'] ?? 1);

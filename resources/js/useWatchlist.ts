@@ -2,7 +2,7 @@ import { ref, watch, type Ref } from 'vue';
 import type { AuthUser } from './auth';
 import type { Company } from './company';
 
-export type WatchlistCompany = Company & { is_active: boolean };
+export type WatchlistCompany = Company & { is_active: boolean; group_id?: number | null };
 
 export function useWatchlist(user: Ref<AuthUser | null>, refreshAuth: () => Promise<void>) {
     const companies = ref<WatchlistCompany[]>([]);
