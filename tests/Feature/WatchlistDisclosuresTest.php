@@ -70,6 +70,32 @@ class WatchlistDisclosuresTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_grouped_company_remains_in_disclosure_feed(): void
+    {
+        $user = User::factory()->create();
+        $company = $this->company('00000001');
+        $this->watch($user, $company);
+        $group = DB::table('watchlist_groups')->insertGetId(['user_id' => $user->id, 'name' => 'Group', 'name_key' => 'group']);
+        DB::table('watchlists')->where('user_id', $user->id)->update(['group_id' => $group]);
+        Http::fake(fn () => Http::response($this->response([$this->item('00000001', '20260630000001')])));
+        $this->actingAs($user)->getJson('/api/watchlist-disclosures')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.corp_code', '00000001');
+    }
+
+    public function test_group_filter_checks_ownership_and_restricts_companies(): void
+    {
+        $user = User::factory()->create(); $other = User::factory()->create();
+        $one = $this->company('00000001'); $two = $this->company('00000002');
+        $this->watch($user, $one); $this->watch($user, $two);
+        $group = DB::table('watchlist_groups')->insertGetId(['user_id' => $user->id, 'name' => 'A', 'name_key' => 'a']);
+        $foreign = DB::table('watchlist_groups')->insertGetId(['user_id' => $other->id, 'name' => 'B', 'name_key' => 'b']);
+        DB::table('watchlists')->where('user_id', $user->id)->where('company_id', $one->id)->update(['group_id' => $group]);
+        Http::fake(fn () => Http::response($this->response([$this->item('00000001', '20260630000001'), $this->item('00000002', '20260630000002')])));
+        $this->actingAs($user)->getJson('/api/watchlist-disclosures?group='.$group)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.corp_code', '00000001');
+        $this->getJson('/api/watchlist-disclosures?group=ungrouped')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.corp_code', '00000002');
+        $this->getJson('/api/watchlist-disclosures?group='.$foreign)->assertNotFound();
+        $this->getJson('/api/watchlist-disclosures?group='.$group.'&corp_code=00000002')->assertNotFound();
+    }
+
     public function test_type_company_filters_and_pagination_are_applied(): void
     {
         $user = User::factory()->create(); $company = $this->company('00000001'); $this->watch($user, $company);

@@ -4,10 +4,11 @@ export type WatchDisclosure = Disclosure & { corp_code: string; is_read: boolean
 export type WatchDisclosureResult = { data: WatchDisclosure[]; pagination: { page: number; per_page: number; total: number; last_page: number }; meta: { start_date: string; end_date: string; scanned_pages: number; scan_limit: number; truncated: boolean; partial: boolean; stale: boolean; watchlist_empty: boolean } };
 export type WatchDisclosureState = { loading: boolean; result: WatchDisclosureResult | null; error: string };
 
-export function watchDisclosureUrl(base: string, options: { corpCode: string; type: string; page: number }): URL {
+export function watchDisclosureUrl(base: string, options: { corpCode: string; type: string; page: number; group?: string }): URL {
     const url = new URL('api/watchlist-disclosures', base);
     if (options.corpCode) url.searchParams.set('corp_code', options.corpCode);
     if (options.type) url.searchParams.set('type', options.type);
+    if (options.group) url.searchParams.set('group', options.group);
     url.searchParams.set('page', String(options.page));
     return url;
 }

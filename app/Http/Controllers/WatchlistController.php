@@ -15,7 +15,7 @@ class WatchlistController extends Controller
             ->join('watchlists', 'companies.id', '=', 'watchlists.company_id')
             ->where('watchlists.user_id', $request->user()->id)
             ->orderBy('companies.corp_name')->orderBy('companies.id')
-            ->get(['companies.corp_code', 'companies.corp_name', 'companies.stock_code', 'companies.is_active']);
+            ->get(['companies.corp_code', 'companies.corp_name', 'companies.stock_code', 'companies.is_active', 'watchlists.group_id']);
 
         return response()->json(['companies' => $companies]);
     }

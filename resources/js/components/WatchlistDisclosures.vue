@@ -5,7 +5,7 @@ import type { WatchlistCompany } from '../useWatchlist';
 import { disclosureUrl, displayDate, marketName } from '../disclosures';
 import { createWatchDisclosureLoader, markDisclosureRead, watchDisclosureUrl, type WatchDisclosure, type WatchDisclosureState } from '../watchlistDisclosures';
 
-const props = defineProps<{ userId: number | null; companies: WatchlistCompany[]; ready: boolean }>();
+const props = defineProps<{ userId: number | null; companies: WatchlistCompany[]; ready: boolean; group: string }>();
 defineEmits<{ select: [company: Company] }>();
 const company = ref(''), type = ref(''), page = ref(1);
 const state = ref<WatchDisclosureState>({ loading: false, result: null, error: '' });
@@ -15,11 +15,12 @@ const loader = createWatchDisclosureLoader(value => { state.value = value; });
 function base(): string { const value = document.querySelector<HTMLMetaElement>('meta[name="app-base-url"]')?.content; if (!value) throw new Error('앱 주소를 확인할 수 없습니다.'); return value; }
 function load() {
     if (!props.userId || !props.ready || !props.companies.length) { loader.cancel(); state.value = { loading: false, result: null, error: '' }; return; }
-    try { void loader.load(watchDisclosureUrl(base(), { corpCode: company.value, type: type.value, page: page.value })); }
+    try { void loader.load(watchDisclosureUrl(base(), { corpCode: company.value, type: type.value, page: page.value, group: props.group })); }
     catch { state.value = { loading: false, result: null, error: '관심기업 공시를 불러오지 못했습니다.' }; }
 }
 watch(() => props.userId, () => { session++; company.value = ''; type.value = ''; page.value = 1; pending.value = []; readError.value = ''; loader.cancel(); state.value = { loading: false, result: null, error: '' }; }, { flush: 'sync' });
-watch([() => props.userId, () => props.ready, () => props.companies.map(c => c.corp_code).join(','), company, type, page], () => {
+watch(() => props.group, () => { company.value = ''; page.value = 1; }, { flush: 'sync' });
+watch([() => props.userId, () => props.ready, () => props.group, () => props.companies.map(c => c.corp_code).join(','), company, type, page], () => {
     if (company.value && !props.companies.some(c => c.corp_code === company.value)) { company.value = ''; page.value = 1; return; }
     load();
 }, { immediate: true });
