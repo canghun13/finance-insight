@@ -93,3 +93,12 @@ test('cancelled loads cannot overwrite the current result', async () => {
     await old;
     assert.equal(states.length, count);
 });
+
+test('reuses shared annual rows and stops further requests after a service failure', async () => {
+    const states = [], calls = [];
+    const shared = [annual(2021, income('10', '1', '1')), annual(2022, null, 'error'), annual(2023, income('20', '2', '2'))];
+    const loader = createAnnualLoader(value => states.push(value));
+    await loader.load('https://example.test/', '00000001', 2025, 'CFS', null, async url => { calls.push(url); throw new Error('unexpected request'); }, shared);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(states.at(-1).years.map(item => item.status), ['error', 'ok', 'error', 'ok', 'error', 'error']);
+});

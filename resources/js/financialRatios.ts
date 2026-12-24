@@ -87,24 +87,33 @@ export function createAnnualLoader(update: (state: { loading: boolean; years: An
     let generation = 0;
     let controller: AbortController | undefined;
     function cancel() { generation++; controller?.abort(); controller = undefined; }
-    async function load(base: string, corpCode: string, endYear: number, scope: string, selected: AnnualResult | null, request: typeof fetch = fetch) {
+    async function load(base: string, corpCode: string, endYear: number, scope: string, selected: AnnualResult | null, request: typeof fetch = fetch, shared: AnnualYear[] = []) {
         cancel(); const current = generation; const abort = new AbortController(); controller = abort;
         const years: AnnualYear[] = [];
+        const sharedByYear = new Map(shared.map(item => [item.year, item]));
+        let stopped = shared.some(item => item.status === 'error');
         update({ loading: true, years: [] });
         for (let year = Math.max(2015, endYear - 5); year <= endYear; year++) {
             if (current !== generation) return;
+            const cached = sharedByYear.get(year);
+            if (cached) { years.push(cached); continue; }
+            if (stopped && !(year === endYear && selected)) { years.push({ year, status: 'error', data: null, stale: false }); continue; }
             try {
                 let result = year === endYear ? selected : null;
                 if (!result) {
                     const url = new URL(`api/companies/${encodeURIComponent(corpCode)}/financial-statements`, base);
                     url.searchParams.set('year', String(year)); url.searchParams.set('report', '11011'); url.searchParams.set('scope', scope);
                     const response = await request(url, { signal: abort.signal, headers: { Accept: 'application/json' } });
-                    if (!response.ok) throw new Error('Annual statement failed');
+                    if (!response.ok) {
+                        if (response.status === 429 || response.status >= 500) stopped = true;
+                        throw new Error('Annual statement failed');
+                    }
                     result = await response.json() as AnnualResult;
                 }
                 years.push({ year, status: result.data?.length ? 'ok' : 'empty', data: result.data, stale: result.meta.stale });
-            } catch {
+            } catch (error) {
                 if (current !== generation) return;
+                if (error instanceof TypeError) stopped = true;
                 years.push({ year, status: 'error', data: null, stale: false });
             }
         }

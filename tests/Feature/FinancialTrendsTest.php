@@ -50,6 +50,22 @@ class FinancialTrendsTest extends TestCase
         Http::assertSentCount(10);
     }
 
+    public function test_opt_in_shared_rows_skip_selected_year_and_keep_partial_results_on_limit(): void
+    {
+        Http::fake(fn ($request) => $request['bsns_year'] === '2022'
+            ? Http::response(['status' => '020', 'message' => 'test-secret'], 200)
+            : Http::response(['status' => '000', 'list' => [
+                ['sj_div' => 'BS', 'account_nm' => 'Assets', 'account_id' => 'ifrs-full_Assets', 'thstrm_amount' => '9007199254740993', 'currency' => 'KRW'],
+                ['sj_div' => 'IS', 'account_nm' => 'Revenue', 'thstrm_amount' => '0'],
+            ]], 200));
+        $this->getJson('/api/companies/00000001/financial-trends?scope=CFS&include_bs=1&exclude_year=2025')
+            ->assertOk()->assertJsonPath('data.0.data.0.thstrm_amount', '9007199254740993')
+            ->assertJsonPath('data.1.error.code', 'upstream_limit')->assertJsonPath('data.2.error.code', 'skipped')
+            ->assertJsonPath('data.3.year', 2024)->assertDontSee('test-secret');
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn ($request) => $request['bsns_year'] === '2025');
+    }
+
     public function test_upstream_error_stops_requests_and_is_not_reported_as_missing_data(): void
     {
         Http::fake(fn () => Http::response(['status' => '020', 'message' => 'test-secret'], 200));

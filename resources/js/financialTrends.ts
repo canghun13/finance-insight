@@ -1,6 +1,6 @@
 import { formatMetricAmount, operatingMargin, selectMetric, type MetricRow } from './financialMetrics';
 
-export type TrendYear = { year: number; data: MetricRow[] | null; meta: { fetched_at: string; stale: boolean } };
+export type TrendYear = { year: number; data: MetricRow[] | null; meta: { fetched_at: string; stale: boolean }; error?: { code: string } };
 export type TrendPoint = { year: number; revenue: number | null; operating: number | null; profit: number | null; margin: number | null; revenueText: string; operatingText: string; profitText: string; marginText: string; revenueRaw: string | null; operatingRaw: string | null; profitRaw: string | null; omittedCurrency: boolean };
 
 // Chart coordinates are approximate, in 억원. Exact original strings are used
