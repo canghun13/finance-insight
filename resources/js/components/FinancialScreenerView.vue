@@ -457,7 +457,8 @@ onBeforeUnmount(() => {
 							>
 							<input
 								v-else
-								v-model="form[`${field[0]}_min`]"
+								:value="form[`${field[0]}_min`]"
+								@input="form[`${field[0]}_min`] = ($event.target as HTMLInputElement).value"
 								type="number"
 								:step="field[2] === '%' ? '0.01' : '1'"
 							>
@@ -473,7 +474,8 @@ onBeforeUnmount(() => {
 							>
 							<input
 								v-else
-								v-model="form[`${field[0]}_max`]"
+								:value="form[`${field[0]}_max`]"
+								@input="form[`${field[0]}_max`] = ($event.target as HTMLInputElement).value"
 								type="number"
 								:step="field[2] === '%' ? '0.01' : '1'"
 							>
