@@ -43,7 +43,9 @@ class AdminManagementTest extends TestCase
         for ($i = 0; $i < 21; $i++) User::factory()->create();
         $this->actingAs($admin)->getJson('/api/admin/dashboard')->assertOk()->assertJsonPath('total', 23)->assertJsonPath('active', 23)->assertJsonPath('suspended', 0);
         $this->getJson('/api/admin/users?search=find%40example.com')->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.id', $target->id);
-        $this->getJson('/api/admin/users?sort=oldest&page=2')->assertOk()->assertJsonPath('current_page', 2)->assertJsonCount(3, 'data');
+        $numeric = User::factory()->create(['name' => 'Unique 0', 'email' => 'zero@example.com']);
+        $this->getJson('/api/admin/users?search=0')->assertOk()->assertJsonFragment(['id' => $numeric->id])->assertJsonMissing(['id' => $target->id]);
+        $this->getJson('/api/admin/users?sort=oldest&page=2')->assertOk()->assertJsonPath('current_page', 2)->assertJsonCount(4, 'data');
         $this->getJson('/api/admin/users/'.$target->id)->assertOk()->assertJsonPath('user.email', $target->email)->assertJsonMissingPath('user.password');
         $this->getJson('/api/admin/users?status=suspended')->assertOk()->assertJsonPath('total', 0);
         $this->getJson('/api/admin/users?sort=invalid')->assertUnprocessable();
