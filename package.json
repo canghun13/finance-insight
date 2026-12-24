@@ -6,6 +6,7 @@
         "build": "vite build",
         "dev": "vite",
         "test:e2e": "playwright test",
+        "test:e2e:live": "playwright test --config=playwright.live.config.ts",
         "dev:verify": "node scripts/dev-verify.mjs"
     },
     "devDependencies": {
