@@ -20,7 +20,7 @@ class DisclosuresTest extends TestCase
     {
         return ['status' => '000', 'page_no' => 2, 'page_count' => 20, 'total_count' => 21, 'total_page' => 2, 'message' => 'test-secret', 'list' => [[
             'corp_cls' => 'Y', 'corp_name' => 'Example', 'corp_code' => '00000001', 'stock_code' => '005930',
-            'report_nm' => '[기재정정]사업보고서', 'rcept_no' => '20260630000001', 'flr_nm' => 'Filer', 'rcept_dt' => '20260630', 'secret' => 'test-secret',
+            'report_nm' => '[기재정정]사업보고서', 'rcept_no' => '20260630000001', 'flr_nm' => 'Filer', 'rcept_dt' => '20260630', 'rm' => '정', 'secret' => 'test-secret',
         ]]];
     }
 
@@ -28,7 +28,7 @@ class DisclosuresTest extends TestCase
     {
         Http::fake(fn () => Http::response($this->disclosureResponseFixture(), 200));
         $this->getJson('/api/disclosures?corp_code=00000001&start_date=2025-01-01&end_date=2026-06-30&market=Y&type=A&page=2')
-            ->assertOk()->assertJsonPath('data.0.report_nm', '[기재정정]사업보고서')->assertJsonPath('data.0.stock_code', '005930')
+            ->assertOk()->assertJsonPath('data.0.report_nm', '[기재정정]사업보고서')->assertJsonPath('data.0.stock_code', '005930')->assertJsonPath('data.0.rm', '정')
             ->assertJsonPath('pagination.page_no', 2)->assertJsonPath('pagination.total_count', 21)->assertDontSee('test-secret');
         Http::assertSent(fn ($r) => $r['corp_code'] === '00000001' && $r['bgn_de'] === '20250101' && $r['end_de'] === '20260630' && $r['corp_cls'] === 'Y' && $r['pblntf_ty'] === 'A' && $r['page_no'] === '2' && $r['page_count'] === '20' && $r['sort'] === 'date' && $r['sort_mth'] === 'desc' && $r['last_reprt_at'] === 'N');
     }

@@ -2,6 +2,12 @@
 
 return [
     'enabled' => env('FINANCIAL_AUTOMATION_ENABLED', false),
+    'discovery_enabled' => env('FINANCIAL_DISCOVERY_ENABLED', false),
+    'discovery_start_date' => env('FINANCIAL_DISCOVERY_START_DATE'),
+    'discovery_window_days' => env('FINANCIAL_DISCOVERY_WINDOW_DAYS', 7),
+    'discovery_overlap_days' => env('FINANCIAL_DISCOVERY_OVERLAP_DAYS', 2),
+    'discovery_page_size' => env('FINANCIAL_DISCOVERY_PAGE_SIZE', 20),
+    'discovery_max_calls' => env('FINANCIAL_DISCOVERY_MAX_CALLS', 3),
     'max_batches' => env('FINANCIAL_AUTOMATION_MAX_BATCHES', 1),
     'max_attempts' => env('FINANCIAL_AUTOMATION_MAX_ATTEMPTS', 3),
     'retry_seconds' => env('FINANCIAL_AUTOMATION_RETRY_SECONDS', 900),
@@ -11,5 +17,11 @@ return [
     'min_quota_free_bytes' => env('FINANCIAL_AUTOMATION_MIN_QUOTA_FREE_BYTES'),
     'quota_report_path' => env('FINANCIAL_AUTOMATION_QUOTA_REPORT_PATH'),
     'quota_report_max_age_seconds' => env('FINANCIAL_AUTOMATION_QUOTA_REPORT_MAX_AGE_SECONDS'),
+    'quota_limit_bytes' => env('FINANCIAL_AUTOMATION_QUOTA_LIMIT_BYTES'),
+    'quota_correction_bytes' => env('FINANCIAL_AUTOMATION_QUOTA_CORRECTION_BYTES'),
+    'quota_mysql_connection' => env('FINANCIAL_AUTOMATION_QUOTA_MYSQL_CONNECTION'),
+    'quota_mysql_databases' => env('FINANCIAL_AUTOMATION_QUOTA_MYSQL_DATABASES'),
+    'quota_measure_timeout_seconds' => env('FINANCIAL_AUTOMATION_QUOTA_MEASURE_TIMEOUT_SECONDS', 120),
+    'quota_worker_artisan' => env('FINANCIAL_AUTOMATION_QUOTA_WORKER_ARTISAN'),
     'max_memory_bytes' => env('FINANCIAL_AUTOMATION_MAX_MEMORY_BYTES'),
 ];

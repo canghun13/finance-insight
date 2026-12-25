@@ -72,6 +72,7 @@ Route::prefix('api')->middleware(PreventAuthCaching::class)->group(function () {
             Route::patch('/users/{id}/status', [AdminController::class, 'status'])->whereNumber('id');
             Route::get('/activities', [AdminController::class, 'activities']);
             Route::get('/financial-automation', [AdminFinancialAutomationController::class, 'index']);
+            Route::patch('/financial-automation/discovery/{id}/resume', [AdminFinancialAutomationController::class, 'resumeDiscovery'])->whereNumber('id');
             Route::get('/financial-automation/{id}', [AdminFinancialAutomationController::class, 'show'])->whereNumber('id');
             Route::post('/financial-automation', [AdminFinancialAutomationController::class, 'store']);
             Route::patch('/financial-automation/{id}', [AdminFinancialAutomationController::class, 'control'])->whereNumber('id');

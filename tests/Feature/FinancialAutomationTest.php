@@ -22,7 +22,7 @@ class FinancialAutomationTest extends TestCase
         parent::setUp();
         $this->quotaFile = tmpfile();
         $path = stream_get_meta_data($this->quotaFile)['uri'];
-        fwrite($this->quotaFile, json_encode(['used_bytes' => 100, 'limit_bytes' => 1000000, 'measured_at' => time()]));
+        fwrite($this->quotaFile, json_encode(['status' => 'ok', 'method' => 'home_du_plus_mariadb_estimate', 'used_bytes' => 100, 'home_bytes' => 80, 'database_bytes' => 10, 'correction_bytes' => 10, 'limit_bytes' => 1000000, 'database_connection' => 'mysql', 'databases' => ['fixture'], 'measured_at' => time()]));
         fflush($this->quotaFile);
         config()->set('services.dart.key', 'fixture');
         config()->set('financial_automation.quota_report_path', $path);
@@ -30,7 +30,14 @@ class FinancialAutomationTest extends TestCase
         config()->set('financial_automation.min_filesystem_free_bytes', 1);
         config()->set('financial_automation.max_database_bytes', PHP_INT_MAX);
         config()->set('financial_automation.quota_report_max_age_seconds', 900);
+        config()->set('financial_automation.quota_limit_bytes', 1000000);
+        config()->set('financial_automation.quota_correction_bytes', 10);
+        config()->set('financial_automation.quota_mysql_connection', 'mysql');
+        config()->set('financial_automation.quota_mysql_databases', 'fixture');
         config()->set('financial_automation.max_memory_bytes', PHP_INT_MAX);
+        $this->app->instance(\App\Services\FinancialAccountStorageReport::class, new class extends \App\Services\FinancialAccountStorageReport {
+            protected function runWorker(int $timeout): array { return ['home_bytes' => 80, 'database_bytes' => 10]; }
+        });
         Http::preventStrayRequests();
         Http::fake(function ($request) {
             if ($this->mode === 'valid') {
@@ -66,6 +73,7 @@ class FinancialAutomationTest extends TestCase
 
     protected function tearDown(): void
     {
+        @unlink(stream_get_meta_data($this->quotaFile)['uri'].'.lock');
         fclose($this->quotaFile);
         parent::tearDown();
     }
@@ -76,6 +84,29 @@ class FinancialAutomationTest extends TestCase
         return (int) DB::table('financial_automation_jobs')->value('id');
     }
 
+    public function test_refresh_failure_blocks_automation_before_job_changes(): void
+    {
+        $id = $this->register(); $this->enable();
+        $this->app->instance(\App\Services\FinancialAccountStorageReport::class, new class extends \App\Services\FinancialAccountStorageReport {
+            protected function runWorker(int $timeout): array { throw new \RuntimeException('database_measurement'); }
+        });
+        $this->artisan('dart:automation-run')->assertFailed();
+        $this->assertDatabaseHas('financial_automation_jobs', ['id' => $id, 'status' => 'ready', 'run_id' => null]);
+        Http::assertNothingSent();
+    }
+
+    public function test_direct_collection_without_lease_is_rejected_before_database_access(): void
+    {
+        $command = app(\App\Console\Commands\SyncFinancialSnapshots::class);
+        $output = new \Illuminate\Console\OutputStyle(new \Symfony\Component\Console\Input\ArrayInput([]), new \Symfony\Component\Console\Output\NullOutput());
+        $mapper = app(\App\Services\FinancialSnapshotMapper::class);
+        $guard = app(FinancialAutomationStorageGuard::class);
+        $this->assertSame(1, $command->runManaged(1, 1, $mapper, $output, $guard));
+        $this->assertSame(1, $command->runDiscovery(1, 1, $mapper, $output, $guard));
+        $this->assertDatabaseCount('financial_sync_runs', 0);
+        Http::assertNothingSent();
+    }
+
     private function enable(): void
     {
         config()->set('financial_automation.enabled', true);
@@ -84,6 +115,155 @@ class FinancialAutomationTest extends TestCase
     private function companies(int $count): void
     {
         for ($i = 1; $i <= $count; $i++) Company::create(['corp_code' => sprintf('%08d', $i), 'stock_code' => sprintf('%06d', $i), 'corp_name' => 'Company', 'modify_date' => '2025-01-01', 'is_active' => true, 'is_krx_listed' => true]);
+    }
+
+    private function discoveryTarget(): int
+    {
+        $this->companies(1);
+        $company = Company::first();
+        $discovery = DB::table('financial_discovery_runs')->insertGetId(['window_start' => '2025-01-01', 'window_end' => '2025-01-02', 'detail_type' => 'A003']);
+        $event = DB::table('financial_disclosure_events')->insertGetId(['receipt' => '20250101000001', 'discovery_run_id' => $discovery, 'company_id' => $company->id, 'corp_code' => $company->corp_code, 'detail_type' => 'A003', 'report_name' => '분기보고서 (2025.03)', 'received_on' => '2025-01-01', 'year' => 2025, 'report' => '11013', 'status' => 'candidate']);
+        return (int) DB::table('financial_auto_targets')->insertGetId(['company_id' => $company->id, 'year' => 2025, 'report' => '11013', 'event_id' => $event, 'status' => 'ready']);
+    }
+
+    public function test_equal_timestamp_queue_selection_alternates(): void
+    {
+        $target = $this->discoveryTarget(); $this->enable();
+        $lock = app(FinancialAutomationLock::class); $handle = $lock->acquire();
+        $this->assertNotFalse($handle);
+        try { rewind($handle); ftruncate($handle, 0); fwrite($handle, 'standard'); fflush($handle); } finally { $lock->release($handle); }
+        $stamp = now()->subMinute()->format('Y-m-d H:i:s');
+        DB::table('financial_auto_targets')->where('id', $target)->update(['updated_at' => $stamp]);
+        DB::table('financial_automation_jobs')->insert(['year' => 2024, 'report' => '11011', 'status' => 'ready', 'created_at' => $stamp, 'updated_at' => $stamp]);
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        $this->assertDatabaseHas('financial_auto_targets', ['id' => $target, 'status' => 'missing']);
+        $first = DB::table('financial_auto_targets')->find($target);
+        $next = DB::table('financial_auto_targets')->insertGetId(['company_id' => $first->company_id, 'year' => 2023, 'report' => '11013', 'event_id' => $first->event_id, 'status' => 'ready', 'updated_at' => $stamp]);
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        $this->assertDatabaseHas('financial_automation_jobs', ['year' => 2024, 'status' => 'completed']);
+        $this->assertDatabaseHas('financial_auto_targets', ['id' => $next, 'status' => 'ready']);
+    }
+
+    public function test_older_discovery_target_is_not_starved_by_a_ready_standard_job(): void
+    {
+        $target = $this->discoveryTarget(); $this->enable();
+        DB::table('financial_auto_targets')->where('id', $target)->update(['updated_at' => now()->subMinutes(5)]);
+        DB::table('financial_automation_jobs')->insert(['year' => 2024, 'report' => '11011', 'status' => 'ready', 'created_at' => now(), 'updated_at' => now()]);
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        $this->assertDatabaseHas('financial_auto_targets', ['id' => $target, 'status' => 'missing']);
+        $this->assertDatabaseHas('financial_automation_jobs', ['year' => 2024, 'status' => 'ready']);
+    }
+
+    public function test_provider_limit_blocks_other_queue(): void
+    {
+        $target = $this->discoveryTarget(); $this->enable();
+        DB::table('financial_automation_jobs')->insert(['year' => 2024, 'report' => '11011', 'status' => 'waiting', 'error_code' => 'limit', 'available_at' => now()->addHour()]);
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        $this->assertDatabaseHas('financial_auto_targets', ['id' => $target, 'status' => 'ready', 'run_id' => null]);
+        Http::assertNothingSent();
+    }
+
+    public function test_held_discovery_run_does_not_block_a_different_period(): void
+    {
+        $target = $this->discoveryTarget(); $this->enable();
+        $other = Company::create(['corp_code' => '99999999', 'stock_code' => '999999', 'corp_name' => 'Other', 'modify_date' => '2024-01-01', 'is_active' => true, 'is_krx_listed' => true]);
+        $scan = DB::table('financial_discovery_runs')->insertGetId(['window_start' => '2024-01-01', 'window_end' => '2024-01-02', 'detail_type' => 'A003']);
+        $event = DB::table('financial_disclosure_events')->insertGetId(['receipt' => '20240101000001', 'discovery_run_id' => $scan, 'company_id' => $other->id, 'corp_code' => $other->corp_code, 'detail_type' => 'A003', 'report_name' => '분기보고서 (2024.03)', 'received_on' => '2024-01-01', 'status' => 'candidate']);
+        $run = DB::table('financial_sync_runs')->insertGetId(['year' => 2024, 'report' => '11013', 'status' => 'interrupted', 'target_mode' => 'discovery', 'target_limit' => 1, 'krx_listed_only' => true]);
+        DB::table('financial_auto_targets')->insert(['company_id' => $other->id, 'year' => 2024, 'report' => '11013', 'event_id' => $event, 'run_id' => $run, 'status' => 'held', 'reason' => 'company_unavailable']);
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        $this->assertDatabaseHas('financial_auto_targets', ['id' => $target, 'status' => 'missing']);
+        $this->assertDatabaseHas('financial_auto_targets', ['run_id' => $run, 'status' => 'held']);
+    }
+
+    public function test_discovery_rate_limit_waits_then_resumes_same_run(): void
+    {
+        $target = $this->discoveryTarget(); $this->enable(); $this->mode = 'limit';
+        $this->artisan('dart:automation-run')->assertFailed();
+        $item = DB::table('financial_auto_targets')->find($target);
+        $this->assertSame('limit', $item->reason);
+        $this->assertNotNull($item->available_at);
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        Http::assertSentCount(1);
+        DB::table('financial_auto_targets')->where('id', $target)->update(['available_at' => now()->subSecond()]);
+        $this->mode = 'ok';
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        $this->assertDatabaseHas('financial_auto_targets', ['id' => $target, 'run_id' => $item->run_id, 'status' => 'missing']);
+        $this->assertDatabaseCount('financial_sync_runs', 1);
+    }
+
+    public function test_discovery_resource_pause_can_be_explicitly_resumed(): void
+    {
+        $target = $this->discoveryTarget(); $this->enable();
+        $checks = 0;
+        $this->mock(FinancialAutomationStorageGuard::class, function ($mock) use (&$checks) {
+            $mock->shouldReceive('check')->andReturnUsing(function () use (&$checks) { return ++$checks >= 4 ? 'database_full' : null; });
+        });
+        $this->artisan('dart:automation-run')->assertFailed();
+        $item = DB::table('financial_auto_targets')->find($target);
+        $this->assertSame('held', $item->status);
+        $this->assertSame('database_full', $item->reason);
+        $this->app->forgetInstance(FinancialAutomationStorageGuard::class);
+        $this->artisan('dart:automation-resume-discovery', ['run' => $item->run_id])->assertSuccessful();
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        $this->assertDatabaseHas('financial_auto_targets', ['id' => $target, 'run_id' => $item->run_id, 'status' => 'missing']);
+    }
+
+    public function test_discovery_unavailable_retries_are_bounded(): void
+    {
+        $target = $this->discoveryTarget(); $this->enable(); $this->mode = 'unavailable';
+        config()->set('financial_automation.max_attempts', 2);
+        $this->artisan('dart:automation-run')->assertFailed();
+        $item = DB::table('financial_auto_targets')->find($target);
+        $this->assertSame('unavailable', $item->reason);
+        $this->assertSame(1, (int) $item->attempts);
+        $this->assertNotNull($item->available_at);
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        Http::assertSentCount(3);
+        DB::table('financial_auto_targets')->where('id', $target)->update(['available_at' => now()->subSecond()]);
+        $this->artisan('dart:automation-run')->assertFailed();
+        $this->assertDatabaseHas('financial_auto_targets', ['id' => $target, 'run_id' => $item->run_id, 'status' => 'held', 'reason' => 'unavailable', 'attempts' => 2]);
+        Http::assertSentCount(6);
+    }
+
+    public function test_discovery_target_is_held_when_manual_work_conflicts(): void
+    {
+        $target = $this->discoveryTarget(); $this->enable();
+        DB::table('financial_automation_jobs')->insert(['year' => 2025, 'report' => '11013', 'status' => 'paused']);
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        $this->assertDatabaseHas('financial_auto_targets', ['id' => $target, 'status' => 'held', 'reason' => 'manual_conflict', 'run_id' => null]);
+        $this->assertDatabaseCount('financial_sync_runs', 0);
+        Http::assertNothingSent();
+    }
+
+    public function test_standard_collection_works_before_target_mode_migration(): void
+    {
+        \Illuminate\Support\Facades\Schema::table('financial_sync_runs', fn ($table) => $table->dropColumn('target_mode'));
+        $this->companies(1); $id = $this->register(); $this->enable();
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        $this->assertDatabaseHas('financial_automation_jobs', ['id' => $id, 'status' => 'completed']);
+    }
+
+    public function test_discovery_collection_uses_only_the_frozen_target_set_and_resumes(): void
+    {
+        $this->companies(102); $this->enable();
+        $discovery = DB::table('financial_discovery_runs')->insertGetId(['window_start' => '2025-01-01', 'window_end' => '2025-01-02', 'detail_type' => 'A003']);
+        foreach (Company::orderBy('id')->limit(101)->get() as $company) {
+            $event = DB::table('financial_disclosure_events')->insertGetId(['receipt' => str_pad((string) $company->id, 14, '0', STR_PAD_LEFT), 'discovery_run_id' => $discovery, 'company_id' => $company->id, 'corp_code' => $company->corp_code, 'detail_type' => 'A003', 'report_name' => '분기보고서 (2025.03)', 'received_on' => '2025-01-01', 'year' => 2025, 'report' => '11013', 'status' => 'candidate']);
+            DB::table('financial_auto_targets')->insert(['company_id' => $company->id, 'year' => 2025, 'report' => '11013', 'event_id' => $event, 'status' => 'ready']);
+        }
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        $run = DB::table('financial_sync_runs')->where('target_mode', 'discovery')->first();
+        $this->assertSame(100, (int) $run->processed);
+        $this->assertSame('paused', $run->status);
+        $this->assertSame(101, DB::table('financial_auto_targets')->where('run_id', $run->id)->count());
+        $this->artisan('dart:sync-financials', ['--resume' => $run->id])->assertFailed();
+        $this->artisan('dart:automation-run')->assertSuccessful();
+        $this->assertDatabaseHas('financial_sync_runs', ['id' => $run->id, 'processed' => 101, 'status' => 'completed']);
+        $this->assertSame(101, DB::table('financial_auto_targets')->where('run_id', $run->id)->where('status', 'missing')->count());
+        $other = Company::orderByDesc('id')->first();
+        $this->assertDatabaseMissing('financial_sync_failures', ['run_id' => $run->id, 'company_id' => $other->id]);
+        Http::assertSentCount(2);
     }
 
     public function test_disabled_by_default_and_duplicate_registration_is_rejected(): void
@@ -209,11 +389,12 @@ class FinancialAutomationTest extends TestCase
         $this->assertSame('quota_full', $guard->check());
         config()->set('financial_automation.min_quota_free_bytes', 1);
         rewind($this->quotaFile); ftruncate($this->quotaFile, 0);
-        fwrite($this->quotaFile, json_encode(['used_bytes' => 100, 'limit_bytes' => 1000000, 'measured_at' => time() - 3600])); fflush($this->quotaFile);
-        $this->assertNull($guard->check());
+        fwrite($this->quotaFile, json_encode(['status' => 'ok', 'method' => 'home_du_plus_mariadb_estimate', 'used_bytes' => 100, 'home_bytes' => 80, 'database_bytes' => 10, 'correction_bytes' => 10, 'limit_bytes' => 1000000, 'database_connection' => 'mysql', 'databases' => ['fixture'], 'measured_at' => time() - 3600])); fflush($this->quotaFile);
+        $this->assertSame('quota_unknown', $guard->check());
         config()->set('financial_automation.quota_report_path', '/missing/financial-quota');
-        $this->assertNull($guard->check());
+        $this->assertSame('quota_unknown', $guard->check());
         $id = $this->register(); $this->enable();
+        config()->set('financial_automation.quota_report_path', stream_get_meta_data($this->quotaFile)['uri']);
         config()->set('financial_automation.max_database_bytes', 1);
         $this->artisan('dart:automation-run')->assertFailed();
         $this->assertDatabaseHas('financial_automation_jobs', ['id' => $id, 'status' => 'paused', 'error_code' => 'database_full', 'run_id' => null]);
@@ -226,6 +407,16 @@ class FinancialAutomationTest extends TestCase
         config()->set('financial_automation.max_database_bytes', null);
         $this->artisan('dart:automation-run')->assertFailed();
         $this->assertDatabaseHas('financial_automation_jobs', ['id' => $id, 'status' => 'paused', 'error_code' => 'configuration', 'run_id' => null]);
+        Http::assertNothingSent();
+    }
+
+    public function test_missing_report_blocks_discovery_target_before_run_creation(): void
+    {
+        $target = $this->discoveryTarget(); $this->enable();
+        config()->set('financial_automation.quota_report_path', '/missing/financial-quota');
+        $this->artisan('dart:automation-run')->assertFailed();
+        $this->assertDatabaseHas('financial_auto_targets', ['id' => $target, 'status' => 'ready', 'run_id' => null]);
+        $this->assertDatabaseCount('financial_sync_runs', 0);
         Http::assertNothingSent();
     }
 
