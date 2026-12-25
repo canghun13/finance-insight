@@ -4,12 +4,14 @@ namespace App\Console\Commands;
 
 use App\Models\Company;
 use App\Services\FinancialSnapshotMapper;
+use App\Services\FinancialAutomationResourceException;
 use App\Services\QuarterlyMetrics;
 use App\Services\RebuildFourthQuarter;
 use App\Services\QuarterlyScreenerIndex;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 class SyncFinancialSnapshots extends Command
@@ -42,6 +44,9 @@ class SyncFinancialSnapshots extends Command
                 if ($this->option('year') || $this->option('report') !== null || $limit !== null || $code !== null || $this->option('krx-listed')) { $this->error('재개 시 다른 수집 옵션은 지정할 수 없습니다.'); return self::FAILURE; }
                 $run = DB::table('financial_sync_runs')->find((int) $resume);
                 if (! $run || ! in_array($run->status, ['interrupted', 'running', 'paused'], true)) { $this->error('재개할 수 없는 수집 번호입니다.'); return self::FAILURE; }
+                if (Schema::hasTable('financial_automation_jobs') && DB::table('financial_automation_jobs')->where('run_id', $run->id)->exists()) {
+                    $this->error('자동 작업에 연결된 실행은 자동 작업 명령으로 관리해야 합니다.'); return self::FAILURE;
+                }
                 return $this->collect($mapper, $key, $run, $maxBatches === null ? null : (int) $maxBatches);
             }
             if ($maxBatches !== null && count(array_unique($years)) !== 1) { $this->error('--max-batches 사용 시 사업연도 하나를 명시해야 합니다.'); return self::FAILURE; }
@@ -53,13 +58,50 @@ class SyncFinancialSnapshots extends Command
         } finally { flock($lock, LOCK_UN); fclose($lock); }
     }
 
-    private function collect(FinancialSnapshotMapper $mapper, string $key, object $run, ?int $maxBatches): int
+    /** Called only by the automation worker; 2 means the shared collector lock is busy. */
+    public function runManaged(int $jobId, int $maxBatches, FinancialSnapshotMapper $mapper, \Illuminate\Console\OutputStyle $output, \App\Services\FinancialAutomationStorageGuard $guard): int
+    {
+        $this->output = $output;
+        $lock = fopen(storage_path('framework/cache/dart-financial-screener.lock'), 'c');
+        if (! $lock) return 2;
+        if (! flock($lock, LOCK_EX | LOCK_NB)) { fclose($lock); return 2; }
+        try {
+            $formatGuard = new \App\Services\FinancialSortKeyContext();
+            unset($formatGuard);
+            $key = config('services.dart.key');
+            if (! is_string($key) || trim($key) === '') return self::FAILURE;
+            $run = DB::transaction(function () use ($jobId) {
+                $job = DB::table('financial_automation_jobs')->where('id', $jobId)->lockForUpdate()->first();
+                if (! $job || $job->status !== 'running') throw new \RuntimeException('job_state');
+                if ($job->run_id === null) {
+                    $id = DB::table('financial_sync_runs')->insertGetId([
+                        'year' => $job->year, 'report' => $job->report, 'status' => 'running',
+                        'krx_listed_only' => $job->krx_listed_only, 'created_at' => now(), 'updated_at' => now(),
+                    ]);
+                    DB::table('financial_automation_jobs')->where('id', $jobId)->update(['run_id' => $id, 'updated_at' => now()]);
+                } else {
+                    $id = $job->run_id;
+                }
+                return DB::table('financial_sync_runs')->find($id);
+            });
+            if (! $run) throw new \RuntimeException('run_missing');
+            if ($run->status === 'completed') return self::SUCCESS;
+            if (! in_array($run->status, ['running', 'paused', 'interrupted'], true)) return self::FAILURE;
+            return $this->collect($mapper, $key, $run, $maxBatches, $guard);
+        } finally { flock($lock, LOCK_UN); fclose($lock); }
+    }
+
+    private function collect(FinancialSnapshotMapper $mapper, string $key, object $run, ?int $maxBatches, ?\App\Services\FinancialAutomationStorageGuard $guard = null): int
     {
         if (! in_array($run->report, ['11011', '11013', '11012', '11014'], true)) { $this->error('실행 이력의 보고서 코드가 잘못되었습니다.'); return self::FAILURE; }
         $this->info("수집 번호 {$run->id}, {$run->year}년, 보고서 {$run->report}");
         DB::table('financial_sync_runs')->where('id', $run->id)->update(['status' => 'running', 'updated_at' => now()]);
         $batches = 0;
         while (true) {
+            if ($guard && ($problem = $guard->check()) !== null) {
+                DB::table('financial_sync_runs')->where('id', $run->id)->update(['status' => 'interrupted', 'error_code' => $problem, 'updated_at' => now()]);
+                return self::FAILURE;
+            }
             $remaining = $run->target_limit === null ? 100 : min(100, $run->target_limit - $run->processed);
             if ($remaining <= 0) break;
             $query = Company::where('is_active', true)->where('id', '>', $run->last_company_id)->orderBy('id')->limit($remaining);
@@ -79,6 +121,10 @@ class SyncFinancialSnapshots extends Command
                 $reason = in_array($exception->getMessage(), ['configuration', 'limit', 'unavailable', 'invalid_response'], true) ? $exception->getMessage() : 'unavailable';
                 DB::table('financial_sync_runs')->where('id', $run->id)->update(['status' => 'interrupted', 'error_code' => $reason, 'updated_at' => now()]);
                 $this->error("수집 중단: {$reason}. --resume={$run->id} 으로 재개할 수 있습니다."); return self::FAILURE;
+            }
+            if ($guard && ($problem = $guard->check()) !== null) {
+                DB::table('financial_sync_runs')->where('id', $run->id)->update(['status' => 'interrupted', 'error_code' => $problem, 'updated_at' => now()]);
+                return self::FAILURE;
             }
             $groups = [];
             $yearMismatches = [];
@@ -118,8 +164,12 @@ class SyncFinancialSnapshots extends Command
                 $groups[$row['corp_code']][$row['fs_div']][] = $row;
             }
 
-            DB::transaction(function () use ($mapper, $companies, $groups, $yearMismatches, &$run) {
-                foreach ($companies as $company) {
+            try {
+            DB::transaction(function () use ($mapper, $companies, $groups, $yearMismatches, &$run, $guard) {
+                foreach ($companies as $index => $company) {
+                    if ($guard && $index % 10 === 0 && ($problem = $guard->check()) !== null) {
+                        throw new FinancialAutomationResourceException($problem);
+                    }
                     foreach (['CFS', 'OFS'] as $scope) {
                         if (isset($yearMismatches[$company->corp_code])) {
                             DB::table('financial_sync_failures')->updateOrInsert(
@@ -188,8 +238,13 @@ class SyncFinancialSnapshots extends Command
                     }
                     $run->processed++; $run->last_company_id = $company->id;
                 }
+                if ($guard && ($problem = $guard->check()) !== null) throw new FinancialAutomationResourceException($problem);
                 DB::table('financial_sync_runs')->where('id', $run->id)->update(['last_company_id' => $run->last_company_id, 'processed' => $run->processed, 'success' => $run->success, 'missing' => $run->missing, 'failed' => $run->failed, 'updated_at' => now()]);
             });
+            } catch (FinancialAutomationResourceException $exception) {
+                DB::table('financial_sync_runs')->where('id', $run->id)->update(['status' => 'interrupted', 'error_code' => $exception->reason, 'updated_at' => now()]);
+                return self::FAILURE;
+            }
             $this->line("처리 {$run->processed}개 기업 / 성공 {$run->success}, 누락 {$run->missing}, 실패 {$run->failed} (연결·별도 기준)");
             $batches++;
             if ($maxBatches !== null && $batches >= $maxBatches && ($run->target_limit === null || $run->processed < $run->target_limit)) {
@@ -223,10 +278,14 @@ class SyncFinancialSnapshots extends Command
                     $body .= $chunk;
                     if (strlen($body) > 8000000) throw new \RuntimeException('invalid_response');
                 }
-                $json = json_decode($body, true, 64, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+                try {
+                    $json = json_decode($body, true, 64, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+                } catch (\JsonException $exception) {
+                    throw new \RuntimeException('invalid_response');
+                }
                 $status = $json['status'] ?? null;
-                if (in_array($status, ['010', '011', '012', '901'], true)) throw new \RuntimeException('configuration');
-                if (in_array($status, ['020', '021'], true)) throw new \RuntimeException('limit');
+                if (in_array($status, ['010', '011', '012', '021', '100', '101', '901'], true)) throw new \RuntimeException('configuration');
+                if ($status === '020') throw new \RuntimeException('limit');
                 if ($status === '013') return [];
                 if (in_array($status, ['800', '900'], true)) throw new \RuntimeException('unavailable');
                 if ($status !== '000' || ! isset($json['list']) || ! is_array($json['list']) || ! array_is_list($json['list'])) throw new \RuntimeException('invalid_response');

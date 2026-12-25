@@ -12,12 +12,20 @@ class FinancialBatchControlTest extends TestCase
 {
     use RefreshDatabase;
 
+    private bool $failAfterFirstRequest = false;
+    private int $requestCount = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
         config()->set('services.dart.key', 'test-key');
         Http::preventStrayRequests();
-        Http::fake(fn () => Http::response(['status' => '013']));
+        Http::fake(function () {
+            $this->requestCount++;
+            return $this->failAfterFirstRequest && $this->requestCount > 1
+                ? Http::response([], 503)
+                : Http::response(['status' => '013']);
+        });
     }
 
     private function companies(int $count): void
@@ -55,5 +63,40 @@ class FinancialBatchControlTest extends TestCase
         $this->companies(100);
         $this->artisan('dart:sync-financials', ['--year' => ['2025'], '--max-batches' => 1])->assertSuccessful();
         $this->assertDatabaseHas('financial_sync_runs', ['status' => 'completed', 'processed' => 100]);
+    }
+
+    public function test_interruption_preserves_committed_progress_and_resume_continues_from_the_next_batch(): void
+    {
+        $this->companies(101);
+        $this->failAfterFirstRequest = true;
+
+        $this->artisan('dart:sync-financials', ['--year' => ['2025'], '--max-batches' => 2])->assertFailed();
+        $run = DB::table('financial_sync_runs')->first();
+        $this->assertSame('interrupted', $run->status);
+        $this->assertSame('unavailable', $run->error_code);
+        $this->assertSame(100, (int) $run->processed);
+        $this->assertSame(200, DB::table('financial_sync_failures')->count());
+
+        $this->failAfterFirstRequest = false;
+        $this->artisan('dart:sync-financials', ['--resume' => $run->id, '--max-batches' => 1])->assertSuccessful();
+        $this->assertDatabaseCount('financial_sync_runs', 1);
+        $this->assertDatabaseHas('financial_sync_runs', ['id' => $run->id, 'status' => 'completed', 'processed' => 101, 'missing' => 202]);
+        $this->assertSame(202, DB::table('financial_sync_failures')->count());
+        Http::assertSent(fn ($request) => $request['corp_code'] === '00000101');
+    }
+
+    public function test_existing_collector_lock_prevents_a_second_run(): void
+    {
+        $lock = fopen(storage_path('framework/cache/dart-financial-screener.lock'), 'c');
+        $this->assertNotFalse($lock);
+        $this->assertTrue(flock($lock, LOCK_EX | LOCK_NB));
+        try {
+            $this->artisan('dart:sync-financials', ['--year' => ['2025']])->assertFailed();
+            $this->assertDatabaseCount('financial_sync_runs', 0);
+            Http::assertNothingSent();
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
     }
 }
