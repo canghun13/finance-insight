@@ -28,6 +28,7 @@ class FinancialAutomationTest extends TestCase
         config()->set('financial_automation.quota_report_path', $path);
         config()->set('financial_automation.min_quota_free_bytes', 1);
         config()->set('financial_automation.min_filesystem_free_bytes', 1);
+        config()->set('financial_automation.max_database_bytes', PHP_INT_MAX);
         config()->set('financial_automation.quota_report_max_age_seconds', 900);
         config()->set('financial_automation.max_memory_bytes', PHP_INT_MAX);
         Http::preventStrayRequests();
@@ -209,19 +210,20 @@ class FinancialAutomationTest extends TestCase
         config()->set('financial_automation.min_quota_free_bytes', 1);
         rewind($this->quotaFile); ftruncate($this->quotaFile, 0);
         fwrite($this->quotaFile, json_encode(['used_bytes' => 100, 'limit_bytes' => 1000000, 'measured_at' => time() - 3600])); fflush($this->quotaFile);
-        $this->assertSame('quota_unknown', $guard->check());
+        $this->assertNull($guard->check());
         config()->set('financial_automation.quota_report_path', '/missing/financial-quota');
-        $this->assertSame('quota_unknown', $guard->check());
+        $this->assertNull($guard->check());
         $id = $this->register(); $this->enable();
+        config()->set('financial_automation.max_database_bytes', 1);
         $this->artisan('dart:automation-run')->assertFailed();
-        $this->assertDatabaseHas('financial_automation_jobs', ['id' => $id, 'status' => 'paused', 'error_code' => 'quota_unknown', 'run_id' => null]);
+        $this->assertDatabaseHas('financial_automation_jobs', ['id' => $id, 'status' => 'paused', 'error_code' => 'database_full', 'run_id' => null]);
         Http::assertNothingSent();
     }
 
     public function test_missing_resource_thresholds_are_not_assumed_safe(): void
     {
         $id = $this->register(); $this->enable();
-        config()->set('financial_automation.min_quota_free_bytes', null);
+        config()->set('financial_automation.max_database_bytes', null);
         $this->artisan('dart:automation-run')->assertFailed();
         $this->assertDatabaseHas('financial_automation_jobs', ['id' => $id, 'status' => 'paused', 'error_code' => 'configuration', 'run_id' => null]);
         Http::assertNothingSent();

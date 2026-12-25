@@ -59,7 +59,7 @@ class RunFinancialAutomation extends Command
             if ($result === self::SUCCESS && $run && $run->status === 'completed') return $this->finishCompletedRun($job->id, $run);
             if ($result === self::SUCCESS && $run && $run->status === 'paused') return $this->finish($job->id, 'ready', null);
             $error = $run->error_code ?? 'unexpected';
-            if (in_array($error, ['quota_unknown', 'quota_full', 'filesystem_unknown', 'filesystem_full', 'memory_limit'], true)) return $this->finish($job->id, 'paused', $error);
+            if (in_array($error, ['quota_unknown', 'quota_full', 'filesystem_unknown', 'filesystem_full', 'database_unknown', 'database_full', 'memory_limit'], true)) return $this->finish($job->id, 'paused', $error);
             if (in_array($error, ['unavailable', 'limit'], true) && $job->attempts < $config['max_attempts']) {
                 $delay = $error === 'limit' ? $config['limit_wait_seconds'] : $config['retry_seconds'];
                 DB::table('financial_automation_jobs')->where('id', $job->id)->update([

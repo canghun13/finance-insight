@@ -215,3 +215,12 @@
         grid-column: 1 / -1;
     }
 }
+.financial-resources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 1rem; }
+.financial-resources > div { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
+.financial-resources small { color: var(--text-muted, #667085); }
+.financial-job { padding: 1rem 0; border-top: 1px solid var(--border-color, #e5e7eb); overflow-wrap: anywhere; }
+.financial-job p { margin: .5rem 0; }
+.financial-job-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.financial-job-heading button { margin-left: auto; }
+.admin-page .admin-filters .financial-checkbox { display: flex; align-items: center; gap: 8px; min-height: 42px; }
+.admin-page .admin-filters .financial-checkbox input { width: 16px; height: 16px; flex: none; }

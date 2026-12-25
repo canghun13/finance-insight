@@ -3,6 +3,7 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AdminController;
+use App\Http\Controllers\AdminFinancialAutomationController;
 use App\Http\Controllers\PasswordRecoveryController;
 use App\Http\Middleware\RequireAdministrator;
 use App\Http\Middleware\VerifySessionPassword;
@@ -70,6 +71,10 @@ Route::prefix('api')->middleware(PreventAuthCaching::class)->group(function () {
             Route::delete('/users/{id}', [AdminController::class, 'destroy'])->whereNumber('id');
             Route::patch('/users/{id}/status', [AdminController::class, 'status'])->whereNumber('id');
             Route::get('/activities', [AdminController::class, 'activities']);
+            Route::get('/financial-automation', [AdminFinancialAutomationController::class, 'index']);
+            Route::get('/financial-automation/{id}', [AdminFinancialAutomationController::class, 'show'])->whereNumber('id');
+            Route::post('/financial-automation', [AdminFinancialAutomationController::class, 'store']);
+            Route::patch('/financial-automation/{id}', [AdminFinancialAutomationController::class, 'control'])->whereNumber('id');
         });
         Route::get('/watchlist', [WatchlistController::class, 'index']);
         Route::post('/watchlist/bulk', [WatchlistGroupController::class, 'bulk']);

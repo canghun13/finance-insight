@@ -175,6 +175,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .table-description + .table-scroll-hint { margin-top: 6px; }
 .topbar { position: sticky; top: 0; z-index: 15; }
 .desktop-account { display: flex; align-items: center; gap: 17px; }
+@media (min-width: 768px) and (max-width: 900px) {
+    .topbar { gap: 8px; }
+    .header-actions, .desktop-account { gap: 8px; }
+    .breadcrumb { display: none; }
+    .search-box { width: 180px; }
+}
 .mobile-account { display: none; }
 .screener-filters details > p { margin: 14px 0 18px; line-height: 1.7; }
 .screener-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
