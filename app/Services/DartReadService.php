@@ -33,6 +33,21 @@ class DartReadService
             'dart-disclosures:v1:', 300, 60, 3600, 60);
     }
 
+    /** Discovery must not use cached or stale disclosure pages. */
+    public function discoveryDisclosures(array $params): ?array
+    {
+        return $this->request('list.json', $params, 'disclosures');
+    }
+
+    /** Reuse only a fresh, previously verified company response; never fetch here. */
+    public function cachedClosingMonth(string $corpCode): ?int
+    {
+        $entry = Cache::get(self::PREFIX.'company:'.$corpCode);
+        if (! $this->fresh($entry)) return null;
+        $month = $entry['data']['acc_mt'] ?? null;
+        return is_string($month) && preg_match('/\A(?:0[1-9]|1[0-2])\z/', $month) ? (int) $month : null;
+    }
+
     private function cached(string $suffix, callable $fetch, string $prefix = self::PREFIX, int $freshSeconds = 86400, int $emptySeconds = 3600, int $retention = self::RETENTION, int $maxEntries = self::MAX_ENTRIES): array
     {
         $key = $prefix.$suffix;
@@ -149,12 +164,13 @@ class DartReadService
             foreach (['page_no', 'page_count', 'total_count', 'total_page'] as $field) {
                 if (! isset($json[$field]) || ! is_scalar($json[$field]) || ! ctype_digit((string) $json[$field]) || strlen((string) $json[$field]) > 9) throw new DartReadException('invalid_response', 502);
             }
-            if (! isset($json['list']) || ! is_array($json['list']) || ! array_is_list($json['list']) || count($json['list']) > 20) throw new DartReadException('invalid_response', 502);
+            $maximum = $params['page_count'] ?? 20;
+            if (! ctype_digit((string) $maximum) || (int) $maximum < 1 || (int) $maximum > 100 || ! isset($json['list']) || ! is_array($json['list']) || ! array_is_list($json['list']) || count($json['list']) > (int) $maximum) throw new DartReadException('invalid_response', 502);
             $rows = [];
             foreach ($json['list'] as $row) {
                 if (! is_array($row) || ! isset($row['rcept_no'], $row['report_nm'], $row['corp_name'], $row['rcept_dt']) || ! is_string($row['rcept_no']) || ! preg_match('/\A[0-9]{14}\z/', $row['rcept_no']) || ! is_string($row['report_nm']) || ! is_string($row['corp_name']) || ! is_string($row['rcept_dt']) || ! preg_match('/\A[0-9]{8}\z/', $row['rcept_dt'])) throw new DartReadException('invalid_response', 502);
                 $item = [];
-                foreach (['corp_cls', 'corp_name', 'corp_code', 'stock_code', 'report_nm', 'rcept_no', 'flr_nm', 'rcept_dt'] as $field) {
+                foreach (['corp_cls', 'corp_name', 'corp_code', 'stock_code', 'report_nm', 'rcept_no', 'flr_nm', 'rcept_dt', 'rm'] as $field) {
                     $value = $row[$field] ?? null;
                     if ($value !== null && ! is_string($value)) throw new DartReadException('invalid_response', 502);
                     $item[$field] = $value === '' ? null : $value;

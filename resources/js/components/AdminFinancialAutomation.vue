@@ -23,6 +23,8 @@ const states: Record<string, string> = {
     running: '실행 중 또는 복구 대기',
     waiting: '재시도 대기',
     paused: '일시정지',
+    held: '보류',
+    missing: '누락',
     completed: '완료',
     failed: '실패',
 };
@@ -31,7 +33,7 @@ const resourceNames: Record<string, string> = {
     filesystem_free_bytes: '서버 파일시스템 여유',
     database_bytes: 'DB 사용량',
     memory_bytes: 'PHP 프로세스 메모리',
-    quota_free_bytes: '계정 전체 할당량 여유',
+    quota_free_bytes: '계정 추정 여유 공간',
 };
 
 const errors: Record<string, string> = {
@@ -41,8 +43,8 @@ const errors: Record<string, string> = {
     database_unknown: 'DB 용량 측정 불가',
     database_full: 'DB 용량 기준 초과',
     memory_limit: 'PHP 메모리 기준 초과',
-    quota_full: '계정 할당량 여유 부족',
-    quota_unknown: '계정 할당량 측정 불가',
+    quota_full: '계정 추정 여유 공간 부족',
+    quota_unknown: '계정 사용량 보고서 확인 필요',
     data_error: '수집 데이터 오류',
     unavailable: 'DART 일시 장애',
     limit: 'DART 호출 한도',
@@ -51,6 +53,15 @@ const errors: Record<string, string> = {
     invalid_response: '응답 형식 오류',
     run_missing: '연결된 수집 이력 없음',
     lock_busy: '수집기 사용 중',
+};
+
+const reportStates: Record<string, string> = {
+    valid: '유효', missing: '없음', expired: '만료', invalid: '손상 또는 형식 불일치',
+    future: '측정 시각 오류', failed: '측정 실패 또는 진행 중', configuration: '설정 확인 필요',
+};
+const reportErrors: Record<string, string> = {
+    home_measurement: 'HOME 측정 실패', database_measurement: 'MariaDB 측정 실패',
+    measurement_timeout: '측정 시간 초과', measurement_failed: '측정 실패', measurement_invalid: '측정값 오류',
 };
 
 function bytes(value: unknown) {
@@ -229,6 +240,16 @@ async function control(id: number, action: 'pause' | 'resume') {
     }
 }
 
+async function resumeDiscovery(id: number) {
+    if (saving.value) return;
+    saving.value = true; error.value = ''; success.value = '';
+    try {
+        const response = await adminRequest(props.base, `financial-automation/discovery/${id}/resume`, props.token, {}, { action: 'resume' });
+        success.value = response.message;
+        await load();
+    } catch (e) { reportError(e); } finally { saving.value = false; }
+}
+
 onMounted(() => {
     window.addEventListener('popstate', restore);
     restore();
@@ -256,6 +277,21 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-if="result">
+        <section class="panel admin-panel financial-panel">
+            <h2 class="financial-section-title">자동 발견 및 기업별 수집</h2>
+            <p v-if="!result.discovery">자동 발견 데이터 구조가 준비되지 않았습니다.</p>
+            <template v-else>
+                <h3>최근 발견 실행</h3>
+                <p v-if="!result.discovery.runs.length" class="admin-empty">발견 실행이 없습니다.</p>
+                <ul v-else><li v-for="run in result.discovery.runs" :key="run.id">{{ run.window_start }} ~ {{ run.window_end }} · {{ run.detail_type }} · {{ run.status }}<template v-if="run.error_code"> · {{ errors[run.error_code] ?? run.error_code }}</template></li></ul>
+                <h3>최근 공시</h3>
+                <p v-if="!result.discovery.events.length" class="admin-empty">발견된 공시가 없습니다.</p>
+                <ul v-else><li v-for="event in result.discovery.events" :key="event.id">{{ event.corp_name ?? '기업 미확인' }} · {{ event.report_name }} · {{ event.receipt }} · {{ event.status }}<template v-if="event.reason"> · {{ errors[event.reason] ?? event.reason }}</template></li></ul>
+                <h3>최근 기업별 대상</h3>
+                <p v-if="!result.discovery.targets.length" class="admin-empty">기업별 대상이 없습니다.</p>
+                <ul v-else><li v-for="target in result.discovery.targets" :key="target.id">{{ target.corp_name }} · {{ target.year }} {{ reports[target.report] ?? target.report }} · {{ states[target.status] ?? target.status }}<template v-if="target.reason"> · {{ errors[target.reason] ?? target.reason }}</template><template v-if="target.run_id && target.target_limit"> · 실행 #{{ target.run_id }} {{ target.processed }} / {{ target.target_limit }}</template> <button v-if="result.enabled && target.status === 'held' && target.run_id && target.run_status === 'interrupted'" class="admin-button" :disabled="saving" @click="resumeDiscovery(target.run_id)">실행 재개</button></li></ul>
+            </template>
+        </section>
         <section class="panel admin-panel financial-panel">
             <div class="admin-title">
                 <h2 class="financial-section-title">수집 및 자원 현황</h2>
@@ -290,9 +326,16 @@ onBeforeUnmount(() => {
                 </div>
             </div>
 
+            <p v-if="result.resources.quota_report" class="financial-resource-note">
+                계정 사용량 추정: {{ bytes(result.resources.quota_report.used_bytes) }} ·
+                보정: {{ bytes(result.resources.quota_report.correction_bytes) }} ·
+                측정 시각: {{ result.resources.quota_report.measured_at ? new Date(result.resources.quota_report.measured_at * 1000).toLocaleString('ko-KR') : '확인 불가' }} ·
+                보고서: {{ reportStates[result.resources.quota_report.status] ?? '확인 불가' }}
+                <template v-if="result.resources.quota_report.error"> · {{ reportErrors[result.resources.quota_report.error] ?? '측정 오류' }}</template>
+            </p>
+
             <p class="financial-resource-note">
-                서버 파일시스템 여유 공간은 호스팅 계정의 실제 할당량과 다릅니다.
-                계정 전체 사용량은 호스팅 관리자 화면에서 확인해 주세요.
+                계정 사용량은 HOME과 외부 MariaDB 사용량 및 보정값을 합한 추정치입니다. 실제 할당량과 다를 수 있습니다.
             </p>
         </section>
 

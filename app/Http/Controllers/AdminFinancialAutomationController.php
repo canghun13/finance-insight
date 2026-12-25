@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use App\Services\FinancialAutomationLock;
 use App\Services\FinancialAutomationControl;
 use App\Services\FinancialAutomationStorageGuard;
+use App\Services\FinancialDiscoveryResume;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -36,7 +38,31 @@ class AdminFinancialAutomationController extends Controller
             ],
             'resource_error' => $guard->check(),
             'jobs' => $query->orderByDesc('jobs.id')->paginate(20),
+            'discovery' => $this->discoverySummary(),
         ]);
+    }
+
+    private function discoverySummary(): ?array
+    {
+        if (! Schema::hasTable('financial_discovery_runs') || ! Schema::hasTable('financial_disclosure_events') || ! Schema::hasTable('financial_auto_targets') || ! Schema::hasColumn('financial_sync_runs', 'target_mode')) return null;
+        return [
+            'runs' => DB::table('financial_discovery_runs')->orderByDesc('id')->limit(10)->get(),
+            'events' => DB::table('financial_disclosure_events as e')->leftJoin('companies as c', 'c.id', '=', 'e.company_id')
+                ->select('e.id', 'e.receipt', 'e.report_name', 'e.received_on', 'e.status', 'e.reason', 'c.corp_name')
+                ->orderByDesc('e.id')->limit(20)->get(),
+            'targets' => DB::table('financial_auto_targets as t')->join('companies as c', 'c.id', '=', 't.company_id')
+                ->leftJoin('financial_sync_runs as r', 'r.id', '=', 't.run_id')
+                ->select('t.id', 't.year', 't.report', 't.status', 't.reason', 't.run_id', 't.available_at', 'c.corp_name', 'r.processed', 'r.target_limit', 'r.status as run_status')
+                ->orderByDesc('t.id')->limit(20)->get(),
+        ];
+    }
+
+    public function resumeDiscovery(Request $request, int $id, FinancialDiscoveryResume $resume)
+    {
+        if (! $resume->resume($id, fn () => $this->audit($request, $id, 'financial_discovery_resume'))) {
+            throw ValidationException::withMessages(['run' => '현재 상태에서는 재개할 수 없거나 작업이 사용 중입니다.']);
+        }
+        return response()->json(['message' => '기업별 수집을 재개 대기 상태로 변경했습니다.']);
     }
 
     public function show(int $id)

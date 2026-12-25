@@ -8,6 +8,15 @@ use PHPUnit\Framework\TestCase;
 
 class FinancialScreenerMathTest extends TestCase
 {
+    public function test_receipt_stays_a_string_for_annual_and_quarterly_reports(): void
+    {
+        $row = ['account_nm' => '매출액', 'sj_div' => 'IS', 'currency' => 'KRW', 'rcept_no' => '20261113000008',
+            'thstrm_amount' => '100', 'frmtrm_amount' => '90', 'thstrm_add_amount' => '300', 'frmtrm_add_amount' => '250'];
+        foreach (['11011', '11014'] as $report) {
+            $result = (new FinancialSnapshotMapper)->map([$row], $report);
+            $this->assertSame('20261113000008', $result['receipt']);
+        }
+    }
     private function rows(array $case): array
     {
         $names = ['매출액', '영업이익', '당기순이익(손실)', '자산총계', '자본총계', '부채총계', '유동자산', '유동부채'];

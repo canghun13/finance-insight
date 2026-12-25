@@ -12,6 +12,7 @@ $root = dirname(__DIR__, 2);
 require $root.'/vendor/autoload.php';
 
 $child = ($argv[1] ?? '') === '--child';
+$discovery = $child ? (($argv[4] ?? '') === 'discovery') : (($argv[1] ?? '') === '--discovery');
 $tmpRoot = realpath(sys_get_temp_dir());
 if ($child) {
     $dir = realpath($argv[2] ?? '');
@@ -19,7 +20,7 @@ if ($child) {
     if (! $dir || dirname($dir) !== $tmpRoot || ! str_starts_with(basename($dir), 'fi-crash-')
         || ! in_array($phase, ['link', 'batch', 'finish'], true)) throw new RuntimeException('Invalid isolated test directory.');
 } else {
-    if ($argc !== 1 || ! function_exists('proc_open')) throw new RuntimeException('This check requires proc_open.');
+    if ((! $discovery && $argc !== 1) || ($discovery && $argc !== 2) || ! function_exists('proc_open')) throw new RuntimeException('This check requires proc_open.');
     $dir = $tmpRoot.'/fi-crash-'.bin2hex(random_bytes(12));
     if (! mkdir($dir, 0700) || realpath($dir) !== $dir) throw new RuntimeException('Cannot create isolated test directory.');
     mkdir($dir.'/storage/framework/cache', 0700, true);
@@ -44,9 +45,17 @@ config()->set('services.dart.key', 'fixture');
 config()->set('financial_automation.enabled', true);
 config()->set('financial_automation.quota_report_path', $dir.'/quota.json');
 config()->set('financial_automation.min_filesystem_free_bytes', 1);
+config()->set('financial_automation.max_database_bytes', PHP_INT_MAX);
 config()->set('financial_automation.min_quota_free_bytes', 1);
 config()->set('financial_automation.quota_report_max_age_seconds', 900);
+config()->set('financial_automation.quota_limit_bytes', 1000000);
+config()->set('financial_automation.quota_correction_bytes', 0);
+config()->set('financial_automation.quota_mysql_connection', 'mysql');
+config()->set('financial_automation.quota_mysql_databases', 'fixture');
 config()->set('financial_automation.max_memory_bytes', PHP_INT_MAX);
+$app->instance(\App\Services\FinancialAccountStorageReport::class, new class extends \App\Services\FinancialAccountStorageReport {
+    protected function runWorker(int $timeout): array { return ['home_bytes' => 1, 'database_bytes' => 0]; }
+});
 Http::preventStrayRequests();
 Http::fake(fn () => Http::response(['status' => '013']));
 
@@ -67,12 +76,16 @@ if ($child) {
 
 $process = null;
 try {
-    file_put_contents($dir.'/quota.json', json_encode(['used_bytes' => 1, 'limit_bytes' => 1000000, 'measured_at' => time()], JSON_THROW_ON_ERROR));
+    file_put_contents($dir.'/quota.json', json_encode(['status' => 'ok', 'method' => 'home_du_plus_mariadb_estimate', 'used_bytes' => 1, 'home_bytes' => 1, 'database_bytes' => 0, 'correction_bytes' => 0, 'limit_bytes' => 1000000, 'database_connection' => 'mysql', 'databases' => ['fixture'], 'measured_at' => time()], JSON_THROW_ON_ERROR));
     if (Artisan::call('migrate', ['--force' => true]) !== 0) throw new RuntimeException('Isolated migration failed.');
-    DB::table('companies')->insert(['corp_code' => '00000001', 'stock_code' => '000001', 'corp_name' => 'Fixture', 'modify_date' => '2025-01-01', 'is_active' => true]);
-    if (Artisan::call('dart:automation-register', ['year' => '2025', 'report' => '11013']) !== 0) throw new RuntimeException('Registration failed.');
+    $company = DB::table('companies')->insertGetId(['corp_code' => '00000001', 'stock_code' => '000001', 'corp_name' => 'Fixture', 'modify_date' => '2025-01-01', 'is_active' => true, 'is_krx_listed' => true]);
+    if ($discovery) {
+        $scan = DB::table('financial_discovery_runs')->insertGetId(['window_start' => '2025-01-01', 'window_end' => '2025-01-02', 'detail_type' => 'A003']);
+        $event = DB::table('financial_disclosure_events')->insertGetId(['receipt' => '20250101000001', 'discovery_run_id' => $scan, 'company_id' => $company, 'corp_code' => '00000001', 'detail_type' => 'A003', 'report_name' => '분기보고서 (2025.03)', 'received_on' => '2025-01-01', 'year' => 2025, 'report' => '11013', 'status' => 'candidate']);
+        DB::table('financial_auto_targets')->insert(['company_id' => $company, 'year' => 2025, 'report' => '11013', 'event_id' => $event, 'status' => 'ready']);
+    } elseif (Artisan::call('dart:automation-register', ['year' => '2025', 'report' => '11013']) !== 0) throw new RuntimeException('Registration failed.');
     foreach (['link', 'batch'] as $phase) {
-        $process = new Process([PHP_BINARY, __FILE__, '--child', $dir, $phase], $root);
+        $process = new Process([PHP_BINARY, __FILE__, '--child', $dir, $phase, $discovery ? 'discovery' : 'standard'], $root);
         $process->setTimeout(25);
         $process->start();
         $deadline = microtime(true) + 20;
@@ -81,18 +94,18 @@ try {
         $process->signal(9);
         $process->wait();
         $process = null;
-        $job = DB::table('financial_automation_jobs')->first();
+        $job = DB::table($discovery ? 'financial_auto_targets' : 'financial_automation_jobs')->first();
         if ($phase === 'link' && ($job->run_id !== null || DB::table('financial_sync_runs')->count() !== 0)) throw new RuntimeException('Run creation was not rolled back.');
         if ($phase === 'batch' && (! $job->run_id || DB::table('financial_sync_runs')->where('id', $job->run_id)->value('processed') != 0 || DB::table('financial_sync_failures')->count() !== 0)) throw new RuntimeException('Batch was not rolled back.');
     }
     $runId = $job->run_id;
-    $process = new Process([PHP_BINARY, __FILE__, '--child', $dir, 'finish'], $root);
+    $process = new Process([PHP_BINARY, __FILE__, '--child', $dir, 'finish', $discovery ? 'discovery' : 'standard'], $root);
     $process->setTimeout(25);
     $process->mustRun();
     $process = null;
-    $job = DB::table('financial_automation_jobs')->first();
+    $job = DB::table($discovery ? 'financial_auto_targets' : 'financial_automation_jobs')->first();
     $run = DB::table('financial_sync_runs')->find($runId);
-    if ($job->status !== 'completed' || $job->run_id != $runId || $run->processed != 1
+    if ($job->status !== ($discovery ? 'missing' : 'completed') || $job->run_id != $runId || $run->processed != 1
         || $run->status !== 'completed' || DB::table('financial_sync_runs')->count() !== 1
         || DB::table('financial_sync_failures')->count() !== 2) throw new RuntimeException('Recovery failed.');
     echo "PASS: two SIGKILL checkpoints rolled back; same run resumed once.\n";

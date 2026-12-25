@@ -12,6 +12,42 @@ class AdminFinancialAutomationTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_discovery_resume_is_admin_only_atomic_and_rejects_duplicates(): void
+    {
+        config()->set('financial_automation.enabled', true);
+        $company = \App\Models\Company::create(['corp_code' => '12345678', 'stock_code' => '123456', 'corp_name' => 'Fixture', 'modify_date' => '2025-01-01', 'is_active' => true]);
+        $scan = DB::table('financial_discovery_runs')->insertGetId(['window_start' => '2025-01-01', 'window_end' => '2025-01-02', 'detail_type' => 'A003']);
+        $event = DB::table('financial_disclosure_events')->insertGetId(['receipt' => '20250101000001', 'discovery_run_id' => $scan, 'detail_type' => 'A003', 'report_name' => 'fixture', 'received_on' => '2025-01-01']);
+        $run = DB::table('financial_sync_runs')->insertGetId(['year' => 2025, 'report' => '11013', 'status' => 'interrupted', 'target_mode' => 'discovery']);
+        DB::table('financial_auto_targets')->insert(['company_id' => $company->id, 'year' => 2025, 'report' => '11013', 'event_id' => $event, 'run_id' => $run, 'status' => 'held']);
+        $url = '/api/admin/financial-automation/discovery/'.$run.'/resume';
+        $this->patchJson($url)->assertUnauthorized();
+        $this->actingAs(User::factory()->create())->patchJson($url)->assertForbidden();
+        $admin = User::factory()->create(['is_admin' => true]);
+        $this->actingAs($admin)->patchJson($url)->assertOk();
+        $this->patchJson($url)->assertUnprocessable();
+        $this->assertDatabaseHas('financial_sync_runs', ['id' => $run, 'status' => 'paused']);
+        $this->assertDatabaseHas('financial_auto_targets', ['run_id' => $run, 'status' => 'running']);
+        $this->assertDatabaseHas('admin_activities', ['actor_id' => $admin->id, 'target_id' => $run, 'action' => 'financial_discovery_resume']);
+        $this->assertSame(1, DB::table('admin_activities')->where('action', 'financial_discovery_resume')->count());
+    }
+
+    public function test_discovery_summary_requires_administrator_and_exposes_empty_state(): void
+    {
+        $this->getJson('/api/admin/financial-automation')->assertUnauthorized();
+        $this->actingAs(User::factory()->create())->getJson('/api/admin/financial-automation')->assertForbidden();
+        $admin = User::factory()->create(['is_admin' => true]);
+        $this->actingAs($admin)->getJson('/api/admin/financial-automation')->assertOk()
+            ->assertJsonCount(0, 'discovery.runs')->assertJsonCount(0, 'discovery.events')->assertJsonCount(0, 'discovery.targets');
+    }
+
+    public function test_admin_summary_remains_available_before_discovery_migrations(): void
+    {
+        \Illuminate\Support\Facades\Schema::drop('financial_auto_targets');
+        $admin = User::factory()->create(['is_admin' => true]);
+        $this->actingAs($admin)->getJson('/api/admin/financial-automation')->assertOk()->assertJsonPath('discovery', null);
+    }
+
     public function test_admin_registration_control_and_audit_do_not_collect(): void
     {
         Http::preventStrayRequests();

@@ -71,7 +71,7 @@ function restoreState() {
     void load(detailId);
 }
 function label(action: string) {
-    return ({ suspend: '계정 정지', restore: '정지 해제', grant_admin: '관리자 부여', revoke_admin: '관리자 회수', update_user: '회원 정보 수정', delete_user: '회원 삭제', password_reset_mail: '비밀번호 재설정 메일', financial_register: '수집 작업 등록', financial_pause: '수집 일시정지', financial_resume: '수집 재개' } as Record<string, string>)[action] ?? action;
+    return ({ suspend: '계정 정지', restore: '정지 해제', grant_admin: '관리자 부여', revoke_admin: '관리자 회수', update_user: '회원 정보 수정', delete_user: '회원 삭제', password_reset_mail: '비밀번호 재설정 메일', financial_register: '수집 작업 등록', financial_pause: '수집 일시정지', financial_resume: '수집 재개', financial_discovery_resume: '기업별 수집 재개' } as Record<string, string>)[action] ?? action;
 }
 function report(e: unknown) {
     error.value = e instanceof AuthError ? e.message : '요청을 처리하지 못했습니다.';

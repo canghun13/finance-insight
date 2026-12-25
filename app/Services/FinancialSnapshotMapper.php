@@ -63,7 +63,7 @@ final class FinancialSnapshotMapper
             }
             return ['valid' => ! $invalid, 'complete' => $complete, 'accounts' => [], 'period_accounts' => $periodAccounts,
                 'currency' => count($currencies) === 1 ? array_key_first($currencies) : null,
-                'receipt' => count($receipts) === 1 ? array_key_first($receipts) : null,
+                'receipt' => count($receipts) === 1 ? (string) array_key_first($receipts) : null,
                 'ratios' => array_fill_keys(['roe', 'roa', 'net_margin', 'debt_ratio', 'current_ratio', 'revenue_growth', 'operating_growth', 'profit_growth'], null),
                 'amounts' => array_fill_keys(['revenue', 'operating', 'profit'], null)];
         }
@@ -94,6 +94,6 @@ final class FinancialSnapshotMapper
             $amounts[$name] = $integer === null ? null : (int) $integer;
         }
         return ['valid' => ! $invalid, 'complete' => $complete, 'accounts' => $accounts, 'period_accounts' => $periodAccounts, 'currency' => count($currencies) === 1 ? array_key_first($currencies) : null,
-            'receipt' => count($receipts) === 1 ? array_key_first($receipts) : null, 'ratios' => $metrics, 'amounts' => $amounts];
+            'receipt' => count($receipts) === 1 ? (string) array_key_first($receipts) : null, 'ratios' => $metrics, 'amounts' => $amounts];
     }
 }

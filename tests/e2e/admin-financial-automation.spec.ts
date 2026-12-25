@@ -37,3 +37,81 @@ test('수집 현황과 상세, 필터 및 탐색 상태를 복원한다', async 
         }
     }
 });
+
+test('보류된 기업별 실행의 재개 결과를 표시한다', async ({ page }) => {
+    let resumed = false;
+    await page.route('**/api/**', async route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path.endsWith('/api/session')) return route.fulfill({ json: { user: { id: 1, name: '관리자', email: 'admin@example.test', is_admin: true } } });
+        if (path.endsWith('/api/admin/financial-automation/discovery/7/resume') && route.request().method() === 'PATCH') { resumed = true; return route.fulfill({ json: { message: '기업별 수집을 재개 대기 상태로 변경했습니다.' } }); }
+        if (path.endsWith('/api/admin/financial-automation')) return route.fulfill({ json: { enabled: true, resource_error: null, resources: {}, thresholds: {}, jobs: { data: [], total: 0, current_page: 1, last_page: 1 }, discovery: { runs: [], events: [], targets: [{ id: 1, corp_name: '테스트 기업', year: 2025, report: '11013', status: resumed ? 'running' : 'held', run_id: 7, run_status: resumed ? 'paused' : 'interrupted', processed: 0, target_limit: 1 }] } } });
+        if (path.endsWith('/api/watchlist')) return route.fulfill({ json: { data: [] } });
+        return route.abort();
+    });
+    await page.goto('./?view=admin&admin_tab=financial-automation');
+    await page.getByRole('button', { name: '실행 재개' }).click();
+    await expect(page.getByText('기업별 수집을 재개 대기 상태로 변경했습니다.')).toBeVisible();
+    await expect(page.getByRole('button', { name: '실행 재개' })).toHaveCount(0);
+});
+
+test('재개 가능 조건과 중복 요청 방지 및 오류를 표시한다', async ({ page }) => {
+    let enabled = false;
+    let runStatus = 'interrupted';
+    let requests = 0;
+    let release: () => void = () => {};
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/**', async route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path.endsWith('/api/session')) return route.fulfill({ json: { user: { id: 1, name: '관리자', email: 'admin@example.test', is_admin: true } } });
+        if (path.endsWith('/api/admin/financial-automation/discovery/7/resume') && route.request().method() === 'PATCH') {
+            requests++;
+            await pending;
+            return route.fulfill({ status: 422, json: { errors: { run: ['재개할 수 없는 실행입니다.'] } } });
+        }
+        if (path.endsWith('/api/admin/financial-automation')) return route.fulfill({ json: { enabled, resource_error: null, resources: {}, thresholds: {}, jobs: { data: [], total: 0, current_page: 1, last_page: 1 }, discovery: { runs: [], events: [], targets: [{ id: 1, corp_name: '테스트 기업', year: 2025, report: '11013', status: 'held', run_id: 7, run_status: runStatus, processed: 0, target_limit: 1 }] } } });
+        if (path.endsWith('/api/watchlist')) return route.fulfill({ json: { data: [] } });
+        return route.abort();
+    });
+    await page.goto('./?view=admin&admin_tab=financial-automation');
+    const button = page.getByRole('button', { name: '실행 재개' });
+    await expect(page.getByText('테스트 기업')).toBeVisible();
+    await expect(button).toHaveCount(0);
+    enabled = true;
+    runStatus = 'completed';
+    await page.reload();
+    await expect(page.getByText('테스트 기업')).toBeVisible();
+    await expect(button).toHaveCount(0);
+    runStatus = 'interrupted';
+    await page.reload();
+    await expect(button).toBeEnabled();
+    await button.click();
+    await expect(button).toBeDisabled();
+    expect(requests).toBe(1);
+    release();
+    await expect(page.getByText('재개할 수 없는 실행입니다.')).toBeVisible();
+    await expect(button).toBeEnabled();
+    expect(requests).toBe(1);
+});
+
+test('계정 저장 공간 추정과 보고서 실패 원인을 표시한다', async ({ page }) => {
+    let failed = false;
+    await page.route('**/api/**', async route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path.endsWith('/api/session')) return route.fulfill({ json: { user: { id: 1, name: '관리자', email: 'admin@example.test', is_admin: true } } });
+        if (path.endsWith('/api/admin/financial-automation')) return route.fulfill({ json: {
+            enabled: false, resource_error: failed ? 'quota_unknown' : null,
+            resources: { quota_free_bytes: failed ? null : 104857600, quota_report: failed ? { status: 'failed', error: 'database_measurement' } : { status: 'valid', used_bytes: 209715200, correction_bytes: 67108864, measured_at: 1760000000 } },
+            thresholds: { quota_free_bytes: 157286400 }, jobs: { data: [], total: 0, current_page: 1, last_page: 1 }, discovery: null,
+        } });
+        if (path.endsWith('/api/watchlist')) return route.fulfill({ json: { data: [] } });
+        return route.abort();
+    });
+    await page.goto('./?view=admin&admin_tab=financial-automation');
+    await expect(page.getByText(/계정 사용량 추정: 200 MiB/)).toBeVisible();
+    await expect(page.getByText(/보정: 64 MiB/)).toBeVisible();
+    await expect(page.getByText(/보고서: 유효/)).toBeVisible();
+    failed = true;
+    await page.reload();
+    await expect(page.getByText(/계정 사용량 보고서 확인 필요/)).toBeVisible();
+    await expect(page.getByText(/MariaDB 측정 실패/)).toBeVisible();
+});
