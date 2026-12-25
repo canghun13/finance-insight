@@ -8,10 +8,19 @@ import { allowedLiveRequest, liveOrigin as origin, livePrefix as prefix } from '
 type Account = { email: string; password: string };
 type TargetAccount = Account & { id: number; page: Page };
 
+function verifyTemporaryAccount(id: number, email: string): void {
+    if (!Number.isSafeInteger(id) || id < 1 || !/^automation-[0-9a-f]{32}@example\.test$/.test(email)) throw new Error('인증할 임시 계정 확인 실패');
+    const php = `<?php if (getcwd() !== '/home/canghun13/finance-insight-dev') exit(1); require 'vendor/autoload.php'; $app = require 'bootstrap/app.php'; $app->make(Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap(); if (config('database.default') !== 'mysql' || Illuminate\\Support\\Facades\\DB::connection()->getDatabaseName() !== 'canghun13_finance_insight_dev') exit(2); $user = App\\Models\\User::where('id', ${id})->where('email', '${email}')->first(); if (! $user || $user->is_admin || $user->hasVerifiedEmail()) exit(3); $user->markEmailAsVerified(); if (! $user->fresh()->hasVerifiedEmail()) exit(4);`;
+    const command = 'cd -P /home/canghun13/finance-insight-dev && echo ' + Buffer.from(php).toString('base64') + ' | base64 -d | php';
+    const result = spawnSync('ssh', ['-i', process.env.FINANCE_INSIGHT_SSH_KEY || join(homedir(), '.ssh', 'laravel_deploy'), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', 'canghun13@ssh-canghun13.alwaysdata.net', command], { encoding: 'utf8' });
+    expect(result.status, '임시 계정 인증 준비').toBe(0);
+}
+
 export const test = base.extend<{ account: Account; adminAccount: Account; adminTargets: Set<number>; targetAccount: TargetAccount }>({
     adminTargets: async ({}, use) => { await use(new Set<number>()); },
     account: async ({ page, context, adminTargets }, use, testInfo) => {
         test.skip(process.env.FINANCE_INSIGHT_LIVE_TEMP_ACCOUNT !== '1', '실계정 테스트는 명시적으로 활성화해야 합니다.');
+        testInfo.setTimeout(Math.max(testInfo.timeout, 120000));
         const account = { email: 'automation-' + randomBytes(16).toString('hex') + '@example.test', password: 'Ab9' + randomBytes(20).toString('hex') };
         let registered = false;
         const diagnostics: string[] = [];
@@ -53,6 +62,23 @@ export const test = base.extend<{ account: Account; adminAccount: Account; admin
             registered = result.status() === 201;
             expect(result.status(), '임시 회원가입 HTTP 상태').toBe(201);
             await expect(dialog).toHaveCount(0);
+            // General feature tests use a verified disposable account. Email
+            // verification tests use their independent unverified-account flow.
+            const identity = await page.evaluate(async () => {
+                const base = document.querySelector<HTMLMetaElement>('meta[name="app-base-url"]')!.content;
+                const response = await fetch(new URL('api/session', base), { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+                const data = await response.json();
+                return { id: data.user?.id, email: data.user?.email };
+            });
+            if (identity.email !== account.email || !Number.isSafeInteger(identity.id) || identity.id < 1 || !/^automation-[0-9a-f]{32}@example\.test$/.test(account.email)) throw new Error('인증할 임시 계정 확인 실패');
+            verifyTemporaryAccount(identity.id, account.email);
+            await page.reload();
+            const session = await page.evaluate(async () => {
+                const base = document.querySelector<HTMLMetaElement>('meta[name="app-base-url"]')!.content;
+                return (await (await fetch(new URL('api/session', base), { credentials: 'same-origin', headers: { Accept: 'application/json' } })).json()).user;
+            });
+            expect(session?.email).toBe(account.email);
+            expect(session?.verification_pending).toBe(false);
             await use(account);
         } finally {
             if (testInfo.status !== testInfo.expectedStatus) {
@@ -147,6 +173,7 @@ export const test = base.extend<{ account: Account; adminAccount: Account; admin
             }, target);
             if (registration.status !== 201 || registration.email !== target.email || !Number.isSafeInteger(registration.id) || registration.id < 1) throw new Error('임시 대상 회원 생성 확인 실패');
             target.id = registration.id; adminTargets.add(target.id);
+            verifyTemporaryAccount(target.id, target.email);
             await use({ ...target, page: targetPage });
         } finally {
             if (created && target.id) {

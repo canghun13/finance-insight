@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { AuthError, type AuthUser } from '../auth';
 import { adminRequest } from '../admin';
+import AdminFinancialAutomation from './AdminFinancialAutomation.vue';
 import '../../css/admin.css';
 
 type Member = { id: number; name: string; email: string; is_admin: boolean; is_suspended: boolean; created_at: string; watchlist_count: number };
@@ -10,7 +11,7 @@ const props = defineProps<{ user: AuthUser | null; checking: boolean }>();
 const emit = defineEmits<{ 'refresh-auth': [] }>();
 const base = document.querySelector<HTMLMetaElement>('meta[name="app-base-url"]')?.content ?? '';
 const csrf = () => document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
-const tab = ref<'dashboard' | 'users' | 'activities'>('dashboard');
+const tab = ref<'dashboard' | 'users' | 'activities' | 'financial-automation'>('dashboard');
 const data = ref<any>(null);
 const detail = ref<Member | null>(null);
 const target = ref<Member | null>(null);
@@ -54,7 +55,7 @@ function restoreState() {
     if (!props.user?.is_admin || new URL(location.href).searchParams.get('view') !== 'admin') return;
     const url = new URL(location.href);
     const nextTab = url.searchParams.get('admin_tab');
-    tab.value = nextTab === 'users' || nextTab === 'activities' ? nextTab : 'dashboard';
+    tab.value = nextTab === 'users' || nextTab === 'activities' || nextTab === 'financial-automation' ? nextTab : 'dashboard';
     const rawPage = url.searchParams.get('admin_page') ?? '1';
     page.value = /^[1-9]\d{0,5}$/.test(rawPage) ? Number(rawPage) : 1;
     let state: any = null;
@@ -70,7 +71,7 @@ function restoreState() {
     void load(detailId);
 }
 function label(action: string) {
-    return ({ suspend: '계정 정지', restore: '정지 해제', grant_admin: '관리자 부여', revoke_admin: '관리자 회수', update_user: '회원 정보 수정', delete_user: '회원 삭제', password_reset_mail: '비밀번호 재설정 메일' } as Record<string, string>)[action] ?? action;
+    return ({ suspend: '계정 정지', restore: '정지 해제', grant_admin: '관리자 부여', revoke_admin: '관리자 회수', update_user: '회원 정보 수정', delete_user: '회원 삭제', password_reset_mail: '비밀번호 재설정 메일', financial_register: '수집 작업 등록', financial_pause: '수집 일시정지', financial_resume: '수집 재개' } as Record<string, string>)[action] ?? action;
 }
 function report(e: unknown) {
     error.value = e instanceof AuthError ? e.message : '요청을 처리하지 못했습니다.';
@@ -80,6 +81,7 @@ function report(e: unknown) {
 }
 async function load(detailId: number | null = null) {
     if (!props.user?.is_admin) return;
+    if (tab.value === 'financial-automation') { generation++; clearDetail(); data.value = null; loading.value = false; error.value = ''; return; }
     const current = ++generation;
     clearDetail(); loading.value = true; error.value = ''; data.value = null;
     try {
@@ -144,11 +146,12 @@ watch([() => props.user?.id, () => props.user?.is_admin], () => {
 
 <template>
     <div class="admin-page">
-        <div class="page-heading"><div><div class="eyebrow"><span></span> ADMINISTRATION</div><h1>관리자 센터</h1><p>회원 현황과 관리 활동을 확인합니다.</p></div></div>
+        <div class="page-heading"><div><div class="eyebrow"><span></span> ADMINISTRATION</div><h1>관리자 센터</h1><p>회원 관리, 재무정보 수집 현황 및 관리자 활동을 확인합니다.</p></div></div>
         <div v-if="checking" class="panel admin-panel" role="status">권한을 확인하고 있습니다.</div>
         <div v-else-if="!user?.is_admin" class="panel admin-panel">관리자만 접근할 수 있습니다.</div>
         <template v-else>
-            <nav class="admin-tabs" aria-label="관리자 메뉴"><button v-for="item in (['dashboard', 'users', 'activities'] as const)" :key="item" :class="{ active: tab === item }" :aria-current="tab === item ? 'page' : undefined" @click="changeTab(item)">{{ item === 'dashboard' ? '현황' : item === 'users' ? '회원 관리' : '활동 기록' }}</button></nav>
+            <nav class="admin-tabs" aria-label="관리자 메뉴"><button v-for="item in (['dashboard', 'users', 'financial-automation', 'activities'] as const)" :key="item" :class="{ active: tab === item }" :aria-current="tab === item ? 'page' : undefined" @click="changeTab(item)">{{ item === 'dashboard' ? '현황' : item === 'users' ? '회원 관리' : item === 'financial-automation' ? '재무정보 수집' : '활동 기록' }}</button></nav>
+            <AdminFinancialAutomation v-if="tab === 'financial-automation'" :base="base" :token="csrf()" @refresh-auth="emit('refresh-auth')" />
             <div v-if="success" class="account-success admin-message" role="status">{{ success }}</div>
             <div v-if="error && !target" class="auth-error admin-message" role="alert">{{ error }} <button type="button" class="admin-button" @click="selectedId !== null ? showRetry() : load()">다시 시도</button></div>
             <div v-if="loading" class="panel admin-panel" role="status">불러오는 중입니다…</div>
@@ -238,7 +241,7 @@ watch([() => props.user?.id, () => props.user?.is_admin], () => {
                         <span>처리 일시</span>
                         <span>사유</span>
                     </div>
-                    <div v-for="entry in data.data as Activity[]" :key="entry.id" class="admin-activity"><span class="admin-badge" :class="'admin-action-' + entry.action">{{ label(entry.action) }}</span><dl><div><dt>처리자</dt><dd>{{ entry.actor_id ? '#' + entry.actor_id : '기록 없음' }}</dd></div><div><dt>대상</dt><dd>#{{ entry.target_id }}</dd></div><div><dt>처리 일시</dt><dd>{{ entry.created_at }}</dd></div><div v-if="entry.reason"><dt>사유</dt><dd>{{ entry.reason }}</dd></div></dl></div>
+                    <div v-for="entry in data.data as Activity[]" :key="entry.id" class="admin-activity"><span class="admin-badge" :class="'admin-action-' + entry.action">{{ label(entry.action) }}</span><dl><div><dt>처리자</dt><dd>{{ entry.actor_id ? '#' + entry.actor_id : '기록 없음' }}</dd></div><div><dt>대상</dt><dd>{{ entry.action.startsWith('financial_') ? '수집 작업 ' : '회원 ' }}#{{ entry.target_id }}</dd></div><div><dt>처리 일시</dt><dd>{{ entry.created_at }}</dd></div><div v-if="entry.reason"><dt>사유</dt><dd>{{ entry.reason }}</dd></div></dl></div>
                 </section>
                 <div v-if="tab !== 'dashboard' && data.last_page > 1" class="admin-pagination"><button class="admin-button" :disabled="page <= 1" @click="turn(page - 1)">이전</button><span>{{ data.current_page }} / {{ data.last_page }}</span><button class="admin-button" :disabled="page >= data.last_page" @click="turn(page + 1)">다음</button></div>
             </template>
