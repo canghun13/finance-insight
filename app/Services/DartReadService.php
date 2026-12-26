@@ -39,6 +39,12 @@ class DartReadService
         return $this->request('list.json', $params, 'disclosures');
     }
 
+    /** Uncached company observation for the bounded discovery review worker. */
+    public function discoveryCompany(string $corpCode): ?array
+    {
+        return $this->request('company.json', ['corp_code' => $corpCode], false);
+    }
+
     /** Reuse only a fresh, previously verified company response; never fetch here. */
     public function cachedClosingMonth(string $corpCode): ?int
     {

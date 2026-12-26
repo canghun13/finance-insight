@@ -35,7 +35,8 @@ class FinancialAutoTargetAssessmentTest extends TestCase
         $assess();
         $this->assertDatabaseHas('financial_disclosure_events', ['id' => $event, 'reason' => 'fiscal_period_unknown']);
         $this->assertDatabaseCount('financial_auto_targets', 0);
-        Cache::put('dart-read:v1:company:12345678', ['data' => ['acc_mt' => '12'], 'fresh_until' => now()->timestamp + 100, 'expires_at' => now()->timestamp + 100], 100);
+        $observation = DB::table('financial_fiscal_observations')->insertGetId(['corp_code' => '12345678', 'closing_month' => 12, 'source' => 'dart_company', 'observed_at' => now()]);
+        DB::table('financial_fiscal_reviews')->insert(['event_id' => $event, 'status' => 'verified', 'observation_id' => $observation, 'verified_at' => now(), 'period_source' => 'dart_multi_accounts', 'period_start' => '2026-01-01', 'period_end' => '2026-03-31', 'evidence_receipt' => '20270101000001']);
         config()->set('financial_automation.discovery_enabled', true);
         config()->set('financial_automation.min_filesystem_free_bytes', 1);
         config()->set('financial_automation.max_database_bytes', PHP_INT_MAX);
@@ -72,7 +73,8 @@ class FinancialAutoTargetAssessmentTest extends TestCase
         $this->assertSame('normal_missing', app(FinancialAutoTargetAssessment::class)->reason($company, 2025, '11013'));
         $discovery = DB::table('financial_discovery_runs')->insertGetId(['window_start' => '2025-01-01', 'window_end' => '2025-01-02', 'detail_type' => 'A003']);
         $event = DB::table('financial_disclosure_events')->insertGetId(['receipt' => '20250101000001', 'discovery_run_id' => $discovery, 'corp_code' => '12345678', 'detail_type' => 'A003', 'report_name' => '분기보고서 (2025.03)', 'received_on' => '2025-01-01']);
-        Cache::put('dart-read:v1:company:12345678', ['data' => ['acc_mt' => '12'], 'fresh_until' => now()->timestamp + 100, 'expires_at' => now()->timestamp + 100], 100);
+        $observation = DB::table('financial_fiscal_observations')->insertGetId(['corp_code' => '12345678', 'closing_month' => 12, 'source' => 'dart_company', 'observed_at' => now()]);
+        DB::table('financial_fiscal_reviews')->insert(['event_id' => $event, 'status' => 'verified', 'observation_id' => $observation, 'verified_at' => now(), 'period_source' => 'dart_multi_accounts', 'period_start' => '2025-01-01', 'period_end' => '2025-03-31', 'evidence_receipt' => '20250101000001']);
         try {
             DB::transaction(function () use ($event) {
                 app(FinancialAutoTargetAssessment::class)->assess($event, app(DartReadService::class), app(FinancialDisclosureClassifier::class));

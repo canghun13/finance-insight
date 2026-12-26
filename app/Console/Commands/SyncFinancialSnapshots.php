@@ -117,7 +117,7 @@ class SyncFinancialSnapshots extends Command
             foreach (DB::table('financial_auto_targets')->where('run_id', $runId)->where('company_id', '>', $run->last_company_id)->get() as $target) {
                 $company = DB::table('companies')->find($target->company_id);
                 $event = DB::table('financial_disclosure_events')->find($target->event_id);
-                $problem = ! $company || ! $company->is_active || ! $company->is_krx_listed ? 'company_unavailable' : (! $event || $event->status !== 'candidate' ? 'event_unavailable' : app(\App\Services\FinancialAutoTargetAssessment::class)->reason($company, (int) $run->year, $run->report, $runId));
+                $problem = ! $company || ! $company->is_active || ! $company->is_krx_listed ? 'company_unavailable' : (! $event || $event->status !== 'candidate' ? 'event_unavailable' : (app(\App\Services\FinancialFiscalReview::class)->closingMonth($event) !== 12 ? 'fiscal_period_unknown' : app(\App\Services\FinancialAutoTargetAssessment::class)->reason($company, (int) $run->year, $run->report, $runId)));
                 if ($problem) {
                     DB::table('financial_auto_targets')->where('id', $target->id)->update(['status' => 'held', 'reason' => $problem, 'updated_at' => now()]);
                     DB::table('financial_sync_runs')->where('id', $runId)->update(['status' => 'interrupted', 'error_code' => $problem, 'updated_at' => now()]);
@@ -279,6 +279,14 @@ class SyncFinancialSnapshots extends Command
                             DB::table('financial_sync_failures')->updateOrInsert(['run_id' => $run->id, 'company_id' => $company->id, 'scope' => $scope], ['reason' => $reason, 'created_at' => now(), 'updated_at' => now()]);
                             $reason === 'missing' ? $run->missing++ : $run->failed++;
                             continue;
+                        }
+                        if ($run->target_mode === 'discovery') {
+                            $receipt = DB::table('financial_auto_targets as t')->join('financial_disclosure_events as e', 'e.id', '=', 't.event_id')->where('t.run_id', $run->id)->where('t.company_id', $company->id)->value('e.receipt');
+                            if ($receipt !== $snapshot['receipt']) {
+                                DB::table('financial_sync_failures')->updateOrInsert(['run_id' => $run->id, 'company_id' => $company->id, 'scope' => $scope], ['reason' => 'receipt_mismatch', 'created_at' => now(), 'updated_at' => now()]);
+                                $run->failed++;
+                                continue;
+                            }
                         }
                         $where = ['company_id' => $company->id, 'year' => $run->year, 'report' => $run->report, 'scope' => $scope];
                         $existing = DB::table('financial_snapshots')->where($where)->first();
@@ -451,9 +459,9 @@ class SyncFinancialSnapshots extends Command
         return $this->companyQuery($run)->count() === $remaining;
     }
 
-    private function fetch(string $key, array $codes, int $year, string $report): array
+    public function fetch(string $key, array $codes, int $year, string $report, int $attemptLimit = 3): array
     {
-        for ($attempt = 0; $attempt < 3; $attempt++) {
+        for ($attempt = 0; $attempt < $attemptLimit; $attempt++) {
             try {
                 $response = Http::connectTimeout(3)->timeout(12)->withOptions(['stream' => true, 'allow_redirects' => false])->get('https://opendart.fss.or.kr/api/fnlttMultiAcnt.json', ['crtfc_key' => $key, 'corp_code' => implode(',', $codes), 'bsns_year' => $year, 'reprt_code' => $report]);
                 if ($response->status() === 429) throw new \RuntimeException('limit');
@@ -480,7 +488,7 @@ class SyncFinancialSnapshots extends Command
                 return $json['list'];
             } catch (Throwable $exception) {
                 $reason = $exception instanceof \RuntimeException && in_array($exception->getMessage(), ['limit', 'configuration', 'invalid_response'], true) ? $exception->getMessage() : 'unavailable';
-                if ($reason !== 'unavailable' || $attempt === 2) throw new \RuntimeException($reason);
+                if ($reason !== 'unavailable' || $attempt === $attemptLimit - 1) throw new \RuntimeException($reason);
                 if (! app()->environment('testing')) usleep(($attempt + 1) * 500000);
             }
         }

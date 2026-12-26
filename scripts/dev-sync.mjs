@@ -1,9 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { destination, host, readDevelopmentConfig } from './dev-target.mjs';
+import { destination, developmentKey, host, readDevelopmentConfig } from './dev-target.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const maxBuffer = 128 * 1024 * 1024;
@@ -154,7 +153,8 @@ function main() {
     const dryRun = args.includes('--dry-run');
     const gitRoot = command('git', ['rev-parse', '--show-toplevel']).toString().trim();
     if (realpathSync(gitRoot) !== realpathSync(root)) throw new Error('Script must reside in the repository root/scripts directory');
-    const rules = readDevelopmentConfig(root).ignore;
+    const config = readDevelopmentConfig(root);
+    const rules = config.ignore;
     const paths = new Set([
         ...gitPaths(['diff', '--name-only', '--no-renames', '-z', '--']),
         ...gitPaths(['diff', '--cached', '--name-only', '--no-renames', '-z', '--']),
@@ -177,8 +177,8 @@ function main() {
     if (dryRun) { console.log(`[OK] Dry run: ${files.length} file(s); no server connection.`); return; }
 
     // Abort if the configuration changed while the file list was prepared.
-    if (JSON.stringify(readDevelopmentConfig(root).ignore) !== JSON.stringify(rules)) throw new Error('SFTP configuration changed during sync');
-    const key = process.env.FINANCE_INSIGHT_SSH_KEY || join(homedir(), '.ssh', 'laravel_deploy');
+    if (JSON.stringify(readDevelopmentConfig(root)) !== JSON.stringify(config)) throw new Error('SFTP configuration changed during sync');
+    const key = developmentKey(config);
     const encoded = Buffer.from(remoteScript, 'utf8').toString('base64');
     const remote = `python3 -c "exec(__import__('base64').b64decode('${encoded}'))"`;
     // Windows bsdtar reads UTF-8 list files using the active code page. Passing
@@ -194,7 +194,7 @@ function main() {
     }
     if (batch.length) batches.push(batch);
     for (const [index, names] of batches.entries()) {
-        if (JSON.stringify(readDevelopmentConfig(root).ignore) !== JSON.stringify(rules)) throw new Error('SFTP configuration changed during sync');
+        if (JSON.stringify(readDevelopmentConfig(root)) !== JSON.stringify(config)) throw new Error('SFTP configuration changed during sync');
         // Recheck immediately before tar opens the files.
         for (const name of names) {
             const problem = safeFile(name.slice(2));
@@ -203,7 +203,7 @@ function main() {
         let archive;
         try { archive = command('tar', ['-cf', '-', '--', ...names]); }
         catch (error) { throw new Error(`Packaging failed; previous batches may have been uploaded: ${error.message}`); }
-        if (JSON.stringify(readDevelopmentConfig(root).ignore) !== JSON.stringify(rules)) throw new Error('SFTP configuration changed during sync');
+        if (JSON.stringify(readDevelopmentConfig(root)) !== JSON.stringify(config)) throw new Error('SFTP configuration changed during sync');
         console.log(`[TRANSFER] batch ${index + 1}/${batches.length}`);
         const result = spawnSync('ssh', ['-i', key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', host, remote], { input: archive, stdio: ['pipe', 'inherit', 'inherit'] });
         if (result.error || result.status !== 0) throw new Error(`SSH upload failed; some files may already have been uploaded: ${result.error?.message || `exit ${result.status}`}`);

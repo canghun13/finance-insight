@@ -41,6 +41,25 @@ class AdminFinancialAutomationTest extends TestCase
             ->assertJsonCount(0, 'discovery.runs')->assertJsonCount(0, 'discovery.events')->assertJsonCount(0, 'discovery.targets');
     }
 
+    public function test_receipt_lookup_is_admin_only_validated_and_finds_events_outside_recent_list(): void
+    {
+        $company = \App\Models\Company::create(['corp_code' => '12345678', 'stock_code' => '123456', 'corp_name' => 'Fixture', 'modify_date' => '2025-01-01', 'is_active' => true]);
+        $scan = DB::table('financial_discovery_runs')->insertGetId(['window_start' => '2025-04-01', 'window_end' => '2025-04-07', 'detail_type' => 'A003']);
+        $event = DB::table('financial_disclosure_events')->insertGetId(['receipt' => '20250403000001', 'discovery_run_id' => $scan, 'company_id' => $company->id, 'corp_code' => '12345678', 'detail_type' => 'A003', 'report_name' => '분기보고서 (2025.03)', 'received_on' => '2025-04-03', 'year' => 2025, 'report' => '11013', 'status' => 'candidate']);
+        $run = DB::table('financial_sync_runs')->insertGetId(['year' => 2025, 'report' => '11013', 'status' => 'completed', 'target_mode' => 'discovery', 'processed' => 1, 'target_limit' => 1]);
+        DB::table('financial_auto_targets')->insert(['company_id' => $company->id, 'year' => 2025, 'report' => '11013', 'event_id' => $event, 'run_id' => $run, 'status' => 'completed']);
+        for ($i = 2; $i <= 22; $i++) DB::table('financial_disclosure_events')->insert(['receipt' => sprintf('20250403%06d', $i), 'discovery_run_id' => $scan, 'detail_type' => 'A003', 'report_name' => 'Fixture', 'received_on' => '2025-04-03', 'status' => 'held', 'reason' => 'company_missing']);
+        $url = '/api/admin/financial-automation/event?receipt=20250403000001';
+        $this->getJson($url)->assertUnauthorized();
+        $this->actingAs(User::factory()->create())->getJson($url)->assertForbidden();
+        $this->actingAs(User::factory()->create(['is_admin' => true]));
+        $this->getJson('/api/admin/financial-automation')->assertJsonCount(20, 'discovery.events')->assertJsonMissing(['receipt' => '20250403000001']);
+        $this->getJson($url)->assertOk()->assertJsonPath('event.receipt', '20250403000001')->assertJsonPath('event.status', 'candidate')->assertJsonPath('target.status', 'completed')->assertJsonPath('target.run_status', 'completed')->assertJsonPath('target.processed', 1);
+        $this->getJson('/api/admin/financial-automation/event?receipt=bad')->assertUnprocessable();
+        $this->getJson('/api/admin/financial-automation/event?receipt=20250403999999')->assertNotFound();
+        $this->getJson('/api/admin/financial-automation/event?receipt=20250403000002')->assertOk()->assertJsonPath('event.reason', 'company_missing')->assertJsonPath('target', null);
+    }
+
     public function test_admin_summary_remains_available_before_discovery_migrations(): void
     {
         \Illuminate\Support\Facades\Schema::drop('financial_auto_targets');

@@ -8,6 +8,9 @@ return [
     'discovery_overlap_days' => env('FINANCIAL_DISCOVERY_OVERLAP_DAYS', 2),
     'discovery_page_size' => env('FINANCIAL_DISCOVERY_PAGE_SIZE', 20),
     'discovery_max_calls' => env('FINANCIAL_DISCOVERY_MAX_CALLS', 3),
+    'discovery_review_calls' => env('FINANCIAL_DISCOVERY_REVIEW_CALLS', 4),
+    'discovery_review_limit' => env('FINANCIAL_DISCOVERY_REVIEW_LIMIT', 10),
+    'discovery_fiscal_max_age_days' => env('FINANCIAL_DISCOVERY_FISCAL_MAX_AGE_DAYS', 30),
     'max_batches' => env('FINANCIAL_AUTOMATION_MAX_BATCHES', 1),
     'max_attempts' => env('FINANCIAL_AUTOMATION_MAX_ATTEMPTS', 3),
     'retry_seconds' => env('FINANCIAL_AUTOMATION_RETRY_SECONDS', 900),
@@ -24,4 +27,5 @@ return [
     'quota_measure_timeout_seconds' => env('FINANCIAL_AUTOMATION_QUOTA_MEASURE_TIMEOUT_SECONDS', 120),
     'quota_worker_artisan' => env('FINANCIAL_AUTOMATION_QUOTA_WORKER_ARTISAN'),
     'max_memory_bytes' => env('FINANCIAL_AUTOMATION_MAX_MEMORY_BYTES'),
+    'company_sync_max_seconds' => env('FINANCIAL_COMPANY_SYNC_MAX_SECONDS', 900),
 ];

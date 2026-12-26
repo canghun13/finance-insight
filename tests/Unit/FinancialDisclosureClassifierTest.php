@@ -16,6 +16,8 @@ class FinancialDisclosureClassifierTest extends TestCase
         $this->assertSame('correction', $classifier->classify('A003', '[기재정정]분기보고서 (2027.03)', null, 12)['reason']);
         $this->assertSame('withdrawn', $classifier->classify('A003', '분기보고서 (2027.03)', '철', 12)['reason']);
         $this->assertSame('report_type_mismatch', $classifier->classify('A002', '분기보고서 (2027.03)', null, 12)['reason']);
+        $this->assertSame('report_type_mismatch', $classifier->classify('A002', '분기보고서 (2027.03)', null, null)['reason']);
+        $this->assertSame('A003', $classifier->titleType('[기재정정]분기보고서 (2027.03)'));
         $this->assertSame('report_period_unknown', $classifier->classify('A003', '분기보고서', null, 12)['reason']);
     }
 }

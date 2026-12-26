@@ -19,8 +19,26 @@ class OpenDartService
 
     private const BATCH_SIZE = 100;
 
-    public function syncCompanies(): int
+    private $resourceCheck = null;
+    private array $temporaryPaths = [];
+
+    private function checkResources(): void
     {
+        if ($this->resourceCheck) {
+            $bytes = 0;
+            foreach ($this->temporaryPaths as $path) {
+                clearstatcache(true, $path);
+                $size = @filesize($path);
+                if ($size === false) throw new DartSyncException('temporary_files', 'temporary_file_failed');
+                $bytes += $size;
+            }
+            ($this->resourceCheck)($bytes);
+        }
+    }
+
+    public function syncCompanies(?callable $resourceCheck = null): int
+    {
+        $this->resourceCheck = $resourceCheck;
         $lock = null;
         $zipPath = false;
         $xmlPath = false;
@@ -39,18 +57,22 @@ class OpenDartService
                 throw new DartSyncException($stage, 'lock_unavailable');
             }
 
+            $this->checkResources();
             $stage = 'temporary_files';
             $zipPath = tempnam(storage_path('framework/cache'), 'dart-zip-');
             $xmlPath = tempnam(storage_path('framework/cache'), 'dart-xml-');
             if ($zipPath === false || $xmlPath === false) {
                 throw new DartSyncException($stage, 'temporary_file_failed');
             }
+            $this->temporaryPaths = [$zipPath, $xmlPath];
 
             $stage = 'download';
             $this->download($key, $zipPath);
+            $this->checkResources();
             $stage = 'archive';
             $this->extractXml($zipPath, $xmlPath);
 
+            $this->checkResources();
             $stage = 'database';
             return DB::transaction(function () use ($xmlPath, &$stage): int {
                 $previous = DB::table('companies')->where('is_active', true)->count();
@@ -67,6 +89,7 @@ class OpenDartService
                     throw new DartSyncException($stage, 'too_few_companies');
                 }
 
+                $this->checkResources();
                 $stage = 'database';
                 return $count;
             });
@@ -77,6 +100,8 @@ class OpenDartService
             }
             throw new DartSyncException($stage, 'unexpected_error');
         } finally {
+            $this->resourceCheck = null;
+            $this->temporaryPaths = [];
             if ($zipPath !== false) {
                 @unlink($zipPath);
             }
@@ -95,6 +120,7 @@ class OpenDartService
         $response = null;
         $connectionFailed = false;
         for ($attempt = 0; $attempt < 3; $attempt++) {
+            $this->checkResources();
             try {
                 $response = Http::connectTimeout(10)->timeout(60)
                     ->withOptions(['stream' => true, 'allow_redirects' => false])
@@ -128,7 +154,9 @@ class OpenDartService
         try {
             $body = $response->toPsrResponse()->getBody();
             $size = 0;
+            $nextCheck = 0;
             while (! $body->eof()) {
+                if ($size >= $nextCheck) { $this->checkResources(); $nextCheck = $size + 1048576; }
                 $chunk = $body->read(65536);
                 if ($chunk === '') {
                     throw new DartSyncException('download', 'response_read_failed');
@@ -183,7 +211,9 @@ class OpenDartService
             try {
                 $hash = hash_init('crc32b');
                 $size = 0;
+                $nextCheck = 0;
                 while (! feof($input)) {
+                    if ($size >= $nextCheck) { $this->checkResources(); $nextCheck = $size + 1048576; }
                     $chunk = fread($input, 65536);
                     if ($chunk === false || ($chunk === '' && ! feof($input))) {
                         throw new DartSyncException('archive', 'archive_read_failed');
@@ -215,11 +245,13 @@ class OpenDartService
         $seen = [];
         $root = false;
         $now = now();
+        $nodes = 0;
         try {
             if (! $reader->open($path, null, LIBXML_NONET | LIBXML_COMPACT)) {
                 throw new DartSyncException('xml', 'xml_open_failed');
             }
             while ($reader->read()) {
+                if (++$nodes % 500 === 0) $this->checkResources();
                 if ($reader->nodeType === XMLReader::DOC_TYPE) {
                     throw new DartSyncException('xml', 'xml_structure_invalid');
                 }
@@ -284,6 +316,7 @@ class OpenDartService
                         'updated_at' => $now,
                     ];
                     if (count($batch) >= self::BATCH_SIZE) {
+                        $this->checkResources();
                         $this->upsert($batch);
                         $batch = [];
                     }

@@ -12,6 +12,21 @@ class KrxListedCompaniesTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_resource_failure_during_updates_rolls_back_listing_changes(): void
+    {
+        $one = $this->company(1, '005930', true, 'KOSPI');
+        $this->fakeMarkets(['stockMkt' => $this->table(['005930']), 'kosdaqMkt' => $this->table(['000002']), 'konexMkt' => $this->table(['000003'])]);
+        try {
+            app(\App\Services\KrxListedCompanies::class)->sync(false, function () use ($one) {
+                if (! Company::find($one->id)->is_krx_listed) throw new \RuntimeException('memory_limit');
+            });
+            $this->fail('Expected resource failure.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('memory_limit', $exception->getMessage());
+            $this->assertDatabaseHas('companies', ['id' => $one->id, 'is_krx_listed' => true, 'krx_market' => 'KOSPI']);
+        }
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

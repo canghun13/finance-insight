@@ -57,6 +57,22 @@ class AdminFinancialAutomationController extends Controller
         ];
     }
 
+    public function event(Request $request)
+    {
+        $data = $request->validate(['receipt' => ['required', 'string', 'regex:/\A[0-9]{14}\z/']]);
+        abort_unless(Schema::hasTable('financial_disclosure_events') && Schema::hasTable('financial_auto_targets') && Schema::hasColumn('financial_sync_runs', 'target_mode'), 404);
+        $event = DB::table('financial_disclosure_events as e')->leftJoin('companies as c', 'c.id', '=', 'e.company_id')
+            ->where('e.receipt', $data['receipt'])->first(['e.id', 'e.receipt', 'e.report_name', 'e.received_on', 'e.status', 'e.reason', 'e.company_id', 'e.year', 'e.report', 'c.corp_name']);
+        abort_unless($event, 404);
+        $target = null;
+        if ($event->company_id !== null && $event->year !== null && $event->report !== null) {
+            $target = DB::table('financial_auto_targets as t')->leftJoin('financial_sync_runs as r', 'r.id', '=', 't.run_id')
+                ->where('t.company_id', $event->company_id)->where('t.year', $event->year)->where('t.report', $event->report)->where('t.event_id', $event->id)
+                ->first(['t.status', 't.reason', 't.run_id', 'r.status as run_status', 'r.processed', 'r.target_limit']);
+        }
+        return response()->json(compact('event', 'target'));
+    }
+
     public function resumeDiscovery(Request $request, int $id, FinancialDiscoveryResume $resume)
     {
         if (! $resume->resume($id, fn () => $this->audit($request, $id, 'financial_discovery_resume'))) {

@@ -11,8 +11,10 @@ class FinancialAutoTargetAssessment
     {
         $event = DB::table('financial_disclosure_events')->where('id', $eventId)->lockForUpdate()->first();
         if (! $event) return;
+        // Conflicting identities require investigation; the retained row alone cannot resolve them.
+        if ($event->reason === 'receipt_conflict') return;
         $company = $event->corp_code ? DB::table('companies')->where('corp_code', $event->corp_code)->first() : null;
-        $classification = $classifier->classify($event->detail_type, $event->report_name, $event->remarks, $company ? $dart->cachedClosingMonth($company->corp_code) : null);
+        $classification = $classifier->classify($event->detail_type, $event->report_name, $event->remarks, $company ? app(FinancialFiscalReview::class)->closingMonth($event) : null);
         if (! $company) $classification = ['status' => 'held', 'reason' => 'company_missing'];
         elseif (! $company->is_active || ! $company->is_krx_listed) $classification = ['status' => 'held', 'reason' => 'not_listed'];
         DB::table('financial_disclosure_events')->where('id', $eventId)->update(['company_id' => $company->id ?? null, 'year' => $classification['year'] ?? null, 'report' => $classification['report'] ?? null, 'status' => $classification['status'], 'reason' => $classification['reason'] ?? null, 'updated_at' => now()]);

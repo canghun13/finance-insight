@@ -9,6 +9,7 @@ const result = ref<any>(null), detail = ref<any>(null);
 const year = ref(''), report = ref(''), status = ref(''), page = ref(1), selected = ref<number | null>(null);
 const newYear = ref(String(new Date().getFullYear())), newReport = ref('11013'), listed = ref(true);
 const loading = ref(false), detailLoading = ref(false), saving = ref(false), error = ref(''), success = ref('');
+const receipt = ref(''), eventResult = ref<any>(null), eventError = ref(''), eventLoading = ref(false);
 let generation = 0, detailGeneration = 0;
 
 const reports: Record<string, string> = {
@@ -53,6 +54,7 @@ const errors: Record<string, string> = {
     invalid_response: '응답 형식 오류',
     run_missing: '연결된 수집 이력 없음',
     lock_busy: '수집기 사용 중',
+    receipt_conflict: '접수번호 정보 충돌 확인 필요',
 };
 
 const reportStates: Record<string, string> = {
@@ -82,6 +84,19 @@ function bytes(value: unknown) {
 function reportError(e: unknown) {
     error.value = e instanceof AuthError ? e.message : '요청을 처리하지 못했습니다.';
     if (e instanceof AuthError && [401, 403].includes(e.status)) emit('refresh-auth');
+}
+
+async function findEvent() {
+    eventResult.value = null;
+    eventError.value = '';
+    if (!/^[0-9]{14}$/.test(receipt.value)) { eventError.value = '접수번호 14자리를 입력해 주세요.'; return; }
+    eventLoading.value = true;
+    try {
+        eventResult.value = await adminRequest(props.base, 'financial-automation/event', props.token, { receipt: receipt.value });
+    } catch (e) {
+        eventError.value = e instanceof AuthError && e.status === 404 ? '해당 접수번호의 공시가 없습니다.' : '공시 조회에 실패했습니다.';
+        if (e instanceof AuthError && [401, 403].includes(e.status)) emit('refresh-auth');
+    } finally { eventLoading.value = false; }
 }
 
 function save() {
@@ -283,10 +298,20 @@ onBeforeUnmount(() => {
             <template v-else>
                 <h3>최근 발견 실행</h3>
                 <p v-if="!result.discovery.runs.length" class="admin-empty">발견 실행이 없습니다.</p>
-                <ul v-else><li v-for="run in result.discovery.runs" :key="run.id">{{ run.window_start }} ~ {{ run.window_end }} · {{ run.detail_type }} · {{ run.status }}<template v-if="run.error_code"> · {{ errors[run.error_code] ?? run.error_code }}</template></li></ul>
+                <ul v-else><li v-for="run in result.discovery.runs" :key="run.id">{{ run.window_start }} ~ {{ run.window_end }} · {{ run.detail_type }} · {{ run.status }}<template v-if="run.response_count != null"> · 응답 {{ run.response_count }} · 중복 {{ run.duplicate_count }} · 유형 불일치 {{ run.mismatch_count }} · 후보 {{ run.candidate_count }} · 보류 {{ run.held_count }}</template><template v-if="run.error_code"> · {{ errors[run.error_code] ?? run.error_code }}</template></li></ul>
                 <h3>최근 공시</h3>
                 <p v-if="!result.discovery.events.length" class="admin-empty">발견된 공시가 없습니다.</p>
                 <ul v-else><li v-for="event in result.discovery.events" :key="event.id">{{ event.corp_name ?? '기업 미확인' }} · {{ event.report_name }} · {{ event.receipt }} · {{ event.status }}<template v-if="event.reason"> · {{ errors[event.reason] ?? event.reason }}</template></li></ul>
+                <form class="admin-filters" @submit.prevent="findEvent">
+                    <label>접수번호로 공시 조회<input v-model.trim="receipt" inputmode="numeric" maxlength="14" autocomplete="off" /></label>
+                    <button class="admin-button" type="submit" :disabled="eventLoading">조회</button>
+                </form>
+                <p v-if="eventError" role="alert">{{ eventError }}</p>
+                <div v-if="eventResult" class="admin-detail" aria-live="polite">
+                    <p>{{ eventResult.event.corp_name ?? '기업 미확인' }} · {{ eventResult.event.report_name }} · {{ eventResult.event.receipt }} · {{ eventResult.event.status }}<template v-if="eventResult.event.reason"> · {{ errors[eventResult.event.reason] ?? eventResult.event.reason }}</template></p>
+                    <p v-if="eventResult.target">수집 대상 · {{ states[eventResult.target.status] ?? eventResult.target.status }}<template v-if="eventResult.target.reason"> · {{ errors[eventResult.target.reason] ?? eventResult.target.reason }}</template><template v-if="eventResult.target.run_id"> · 실행 #{{ eventResult.target.run_id }} · {{ states[eventResult.target.run_status] ?? eventResult.target.run_status }} · {{ eventResult.target.processed }} / {{ eventResult.target.target_limit }}</template></p>
+                    <p v-else>연결된 수집 대상이 없습니다.</p>
+                </div>
                 <h3>최근 기업별 대상</h3>
                 <p v-if="!result.discovery.targets.length" class="admin-empty">기업별 대상이 없습니다.</p>
                 <ul v-else><li v-for="target in result.discovery.targets" :key="target.id">{{ target.corp_name }} · {{ target.year }} {{ reports[target.report] ?? target.report }} · {{ states[target.status] ?? target.status }}<template v-if="target.reason"> · {{ errors[target.reason] ?? target.reason }}</template><template v-if="target.run_id && target.target_limit"> · 실행 #{{ target.run_id }} {{ target.processed }} / {{ target.target_limit }}</template> <button v-if="result.enabled && target.status === 'held' && target.run_id && target.run_status === 'interrupted'" class="admin-button" :disabled="saving" @click="resumeDiscovery(target.run_id)">실행 재개</button></li></ul>

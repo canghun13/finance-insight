@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { plan, execute } from './dev-verify.mjs';
-import { selectDevelopmentConfig } from './dev-target.mjs';
+import { developmentKey, selectDevelopmentConfig } from './dev-target.mjs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 test('dry run, selections and ordered full plan', () => {
     assert.deepEqual(plan(['--checks=types,js', '--dry-run']).selected, ['js', 'types']);
@@ -21,4 +23,12 @@ test('stops at failure without executing later steps', () => {
 
 test('production-only configuration is rejected', () => {
     assert.throws(() => selectDevelopmentConfig({ protocol: 'sftp', host: 'ssh-canghun13.alwaysdata.net', username: 'canghun13', remotePath: '/home/canghun13/finance-insight', ignore: [] }));
+});
+
+test('reuses the configured key only when the conventional key is absent', () => {
+    const missing = join(tmpdir(), 'finance-insight-nonexistent-ssh-key');
+    assert.equal(developmentKey({ privateKeyPath: process.execPath }, '', missing), process.execPath);
+    assert.equal(developmentKey({ privateKeyPath: 'relative' }, '', missing), missing);
+    assert.equal(developmentKey({ privateKeyPath: process.execPath }, 'explicit-key', missing), 'explicit-key');
+    assert.equal(developmentKey({ privateKeyPath: 'relative' }, '', process.execPath), process.execPath);
 });

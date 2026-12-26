@@ -42,6 +42,10 @@ class FinancialDisclosureDiscoveryTest extends TestCase
             protected function runWorker(int $timeout): array { return ['home_bytes' => 80, 'database_bytes' => 10]; }
         });
         config()->set('services.dart.key', 'fixture');
+        $this->mock(\App\Services\FinancialFiscalReview::class, function ($mock) {
+            $mock->shouldReceive('run')->andReturnNull();
+            $mock->shouldReceive('closingMonth')->andReturnUsing(fn ($event) => app(\App\Services\DartReadService::class)->cachedClosingMonth($event->corp_code));
+        });
         Http::preventStrayRequests();
     }
 
@@ -144,6 +148,42 @@ class FinancialDisclosureDiscoveryTest extends TestCase
         $this->assertDatabaseCount('financial_disclosure_events', 0);
         $this->assertDatabaseHas('financial_discovery_runs', ['detail_type' => 'A003', 'next_page' => 1, 'error_code' => 'database_full']);
         $this->assertDatabaseHas('financial_discovery_cursors', ['detail_type' => 'A003', 'completed_through' => null]);
+    }
+
+    public function test_mismatched_request_does_not_claim_receipt_and_duplicate_preserves_first_run(): void
+    {
+        Company::create(['corp_code' => '12345678', 'stock_code' => '123456', 'corp_name' => 'Fixture', 'modify_date' => '2025-01-01', 'is_active' => true, 'is_krx_listed' => true]);
+        Cache::put('dart-read:v1:company:12345678', ['data' => ['acc_mt' => '12'], 'fresh_until' => now()->timestamp + 100, 'expires_at' => now()->timestamp + 100], 100);
+        Http::fake(fn () => Http::response(['status' => '000', 'page_no' => 1, 'page_count' => 1, 'total_count' => 1, 'total_page' => 1, 'list' => [[
+            'corp_code' => '12345678', 'corp_name' => 'Fixture', 'report_nm' => '분기보고서 (2025.03)', 'rcept_no' => '20260106000001', 'rcept_dt' => '20260106', 'rm' => '',
+        ]]]));
+        $this->artisan('dart:discover-financials', ['type' => 'A002'])->assertSuccessful();
+        $this->assertDatabaseCount('financial_disclosure_events', 0);
+        $this->assertDatabaseHas('financial_discovery_runs', ['detail_type' => 'A002', 'response_count' => 1, 'mismatch_count' => 1]);
+        $status = \Illuminate\Support\Facades\Artisan::call('dart:discover-financials', ['type' => 'A003']);
+        $this->assertSame(0, $status, \Illuminate\Support\Facades\Artisan::output());
+        $first = DB::table('financial_disclosure_events')->first();
+        $this->assertSame('A003', $first->detail_type);
+        $this->artisan('dart:discover-financials', ['type' => 'A003'])->assertSuccessful();
+        $this->assertSame($first->discovery_run_id, DB::table('financial_disclosure_events')->first()->discovery_run_id);
+        $this->assertDatabaseHas('financial_discovery_runs', ['detail_type' => 'A003', 'duplicate_count' => 1, 'candidate_count' => 1]);
+    }
+
+    public function test_conflicting_receipt_is_held_and_reassessment_cannot_clear_it(): void
+    {
+        Company::create(['corp_code' => '12345678', 'stock_code' => '123456', 'corp_name' => 'Fixture', 'modify_date' => '2025-01-01', 'is_active' => true, 'is_krx_listed' => true]);
+        Cache::put('dart-read:v1:company:12345678', ['data' => ['acc_mt' => '12'], 'fresh_until' => now()->timestamp + 100, 'expires_at' => now()->timestamp + 100], 100);
+        $name = '분기보고서 (2025.03)';
+        Http::fake(function () use (&$name) { return Http::response(['status' => '000', 'page_no' => 1, 'page_count' => 1, 'total_count' => 1, 'total_page' => 1, 'list' => [[
+            'corp_code' => '12345678', 'corp_name' => 'Fixture', 'report_nm' => $name, 'rcept_no' => '20260106000001', 'rcept_dt' => '20260106', 'rm' => '',
+        ]]]); });
+        $this->artisan('dart:discover-financials', ['type' => 'A003'])->assertSuccessful();
+        $name = '[기재정정]분기보고서 (2025.03)';
+        $this->artisan('dart:discover-financials', ['type' => 'A003'])->assertSuccessful();
+        $this->assertDatabaseHas('financial_disclosure_events', ['receipt' => '20260106000001', 'report_name' => '분기보고서 (2025.03)', 'status' => 'held', 'reason' => 'receipt_conflict']);
+        $this->assertDatabaseHas('financial_auto_targets', ['status' => 'held', 'reason' => 'receipt_conflict']);
+        $this->artisan('dart:reassess-financial-events')->assertSuccessful();
+        $this->assertDatabaseHas('financial_disclosure_events', ['receipt' => '20260106000001', 'reason' => 'receipt_conflict']);
     }
 
     public function test_new_year_delayed_submission_and_correction_are_classified_end_to_end(): void
