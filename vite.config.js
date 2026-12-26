@@ -3,6 +3,7 @@ import laravel from 'laravel-vite-plugin';
 import { bunny } from 'laravel-vite-plugin/fonts';
 import tailwindcss from '@tailwindcss/vite';
 import vue from '@vitejs/plugin-vue';
+import { recoveryEvidence } from './scripts/vite-recovery-evidence.mjs';
 
 export default defineConfig({
     plugins: [
@@ -17,6 +18,7 @@ export default defineConfig({
         }),
         tailwindcss(),
         vue(),
+        recoveryEvidence(),
     ],
     server: {
         watch: {

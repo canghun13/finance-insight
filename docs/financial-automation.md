@@ -88,3 +88,25 @@ php artisan dart:automation-control resume 1
 `unavailable`은 제한된 횟수로 지연 재시도하고 `limit`은 별도 대기 시간을 적용한다. [DART 상태 코드](https://opendart.fss.or.kr/guide/detail.do?apiGrpCd=DS002&apiId=2019017) 중 `020`은 호출 제한이지만 `021`은 기업 수 초과이므로 설정 오류로 중단한다. 설정 오류와 잘못된 응답은 `failed`다. 기업별 유효하지 않은 데이터 등 기존 수집기가 실패로 기록한 항목이 있으면 수집이 끝나도 작업을 `data_error`로 표시하며 자동 재수집하지 않는다. `missing`은 기존 수집기의 누락 집계에 남는다. 자원 확인 실패·부족은 `paused`이며 원인을 해결하고 측정 자료를 갱신한 뒤 `resume`한다. 오류 해결 후 명시적 `resume`은 재시도 횟수를 초기화한다. 완료된 수집 실행의 데이터 오류는 자동 재개할 수 없으며, 실패 기록을 조사해야 한다. 이는 실패 기업 선별 재수집 기능이 아니다.
 
 수동 실행도 같은 수집 잠금을 사용한다. 자동 작업에 연결된 실행 번호는 수동 `dart:sync-financials --resume`으로 재개할 수 없다. 수동 기록을 임의로 변경하거나 기존의 비정상 `running` 기록을 자동으로 재개하지 않는다. 잠금은 같은 파일시스템과 같은 잠금 파일을 사용하는 프로세스 사이에서만 유효하므로 다중 호스트 배포에는 별도 분산 잠금 설계가 필요하다.
+
+## 빌드 자산 정리
+
+`php artisan build:cleanup --dry-run`은 현재 참조 파일과 보류·정리 후보, 예상 용량을 출력하고 최초 관측 해시와 실행 결과를 `storage/app/private`에 기록한다. `php artisan build:cleanup --apply`는 동일 판정을 다시 확인한 뒤 한 번에 최대 5개만 처리한다. 실행 후 공용 보고서를 다시 측정한다. 예약은 자동 등록하지 않는다.
+
+현재 manifest 참조 자산, 최근 3개 확정 배포와 90일 이내 배포의 자산은 보호한다. 최초 관측 후 90일 이상 해시가 같고 현재 및 보호 대상 배포에서 참조하지 않아야 후보가 된다. 복구 기능이 검증된 연속 배포의 시작 이후에도 90일이 지나야 한다. 이전 형식의 이력은 보호 참조로 사용하지만 복구 기능의 증거로 승격하지 않는다. 이후 새 형식의 이력이 누적되어야 전환 기간이 시작된다.
+
+이력 손상·미완료 배포·현재 manifest 불일치, 잠금 충돌, 보고서 만료 및 검증 불확실성에서는 중단한다. 실행 기록은 `storage/app/private/build-cleanup-results`에 남는다. 강제 종료 직후 삭제 여부를 확인할 수 없는 항목은 다음 실행에서 보수적으로 복구하며, 확인되지 않은 확보량은 집계하지 않는다. 90일은 복구 기능이 없는 과거 탭의 무기한 사용을 보장하지 않으며, 해당 탭의 지연 로딩 실패 가능성은 남는다.
+
+`php artisan storage:composer-cache --dry-run`은 해당 프로젝트의 `storage/framework/cache/composer-downloads`만 확인한다. `--apply`는 공식 `composer clear-cache`를 사용하고 완료 후 공용 보고서를 갱신한다. 결과는 `storage/app/private/build-cleanup-results`의 `kind=composer_cache` 기록에 남는다. 프로젝트별 전용 캐시만 대상으로 하므로 기존 공용 Composer 캐시와 다른 프로젝트를 변경하지 않는다.
+
+운영 배포는 기존 빌드 잠금을 보유한 상태에서 전용 `COMPOSER_CACHE_DIR`을 사용한다. 서버에서 수동 Composer 설치를 수행할 때도 프로젝트 디렉터리에서 `flock -n storage/framework/cache/build-deployment.lock env COMPOSER_CACHE_DIR="$PWD/storage/framework/cache/composer-downloads" composer install`처럼 같은 잠금과 경로를 사용해야 한다. 잠금 없이 전용 경로를 직접 사용하는 외부 프로세스는 자동 정리와 직렬화되지 않는다. 예약은 자동 등록하지 않는다.
+
+## 향후 백업 보존 후보 제안
+
+보존 기간은 제안이다. 검증 완료된 관리 대상 개발 MariaDB 백업은 30일, 운영 SQLite 백업은 90일이 지난 뒤에도 종류별 최신 3개를 보존하고 나머지를 검토 후보로 판정한다. 기존 백업, 설정 백업, 관리 이력이나 압축 복원 해시 검증이 없는 파일은 후보에서 제외한다. 후보 표시는 삭제 승인이 아니며 정책 승인 전 자동 삭제하지 않는다.
+
+`php artisan storage:create-managed-backup`은 신규 관리 백업만 생성하고 압축한다. 실행 기록은 `storage/app/private/managed-backup-results`에 보관하며, 성공한 압축 파일의 크기와 SHA-256이 현재 파일과 일치할 때만 후보 판정에 포함한다. 미완료·실패 기록이나 변경된 파일은 후보에서 제외한다. 출력의 `report_status`는 백업 성공과 별개이며 `failed`라면 보고서를 다시 확인해야 한다. 실행 도중 강제 종료된 `pending` 기록과 남은 파일은 자동 삭제하거나 검증 완료로 처리하지 않는다. 보존 기간은 제안이며 후보의 자동 삭제는 지원하지 않는다.
+
+`php artisan storage:cleanup-managed-backups` 또는 `--dry-run`은 현재 후보와 예상 용량을 기록하고 출력한다. 보존 정책 승인 전에는 `--apply`가 항상 실패하며 파일을 삭제하지 않는다. 개발 MariaDB 30일과 운영 SQLite 90일, 종류별 최신 3개 보호를 유지한다. 운영 SQLite를 30일로 단축하면 기존 제안보다 보호 기간이 짧아지므로 승인 전 적용하지 않는다.
+
+삭제 동작은 테스트 환경의 임시 저장 경로에서만 검증한다. 삭제 전 후보와 파일을 재확인하고 실행 기록을 남긴다. 삭제 직후 중단된 경우 기록은 `pending`으로 남고 확인되지 않은 확보량은 0으로 유지한다. 파일이 없으면 재실행 시 다시 삭제하지 않는다. 이 격리용 엔진은 실제 정리 명령이나 공용 보고서 갱신에 연결되어 있지 않다.

@@ -87,16 +87,7 @@ jobs:
         run: |
           tar -czf build.tar.gz -C build .
 
-          ssh -i ~/.ssh/deploy_key \
-            canghun13@ssh-canghun13.alwaysdata.net '
-              mkdir -p /home/canghun13/finance-insight/public/build
-            '
-
-          scp -i ~/.ssh/deploy_key build.tar.gz \
-            canghun13@ssh-canghun13.alwaysdata.net:/home/canghun13/finance-insight/build.tar.gz
-
-          ssh -i ~/.ssh/deploy_key \
-            canghun13@ssh-canghun13.alwaysdata.net '
+          cat > deploy-remote.sh <<'DEPLOY_SCRIPT'
               set -e
               cd /home/canghun13/finance-insight
 
@@ -108,19 +99,25 @@ jobs:
               git grep -q FinancialSortKeyContext ${{ github.sha }} -- app/Services/QuarterlyScreenerIndex.php
               git merge --ff-only ${{ github.sha }}
               test "$(git rev-parse HEAD)" = "${{ github.sha }}"
-              composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+              COMPOSER_CACHE_DIR="$PWD/storage/framework/cache/composer-downloads" composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
               php artisan migrate --force
 
               temp_dir=$(mktemp -d)
-              tar -xzf build.tar.gz -C "$temp_dir"
+              trap 'rm -rf "$temp_dir"' EXIT
+              tar -xzf - -C "$temp_dir"
+              history=$(node scripts/build-history.mjs prepare "$PWD" "$temp_dir")
               cp -R "$temp_dir/assets" public/build/
 
               if [ -f "$temp_dir/fonts-manifest.json" ]; then
                 mv "$temp_dir/fonts-manifest.json" public/build/
               fi
 
+              mv "$temp_dir/build-capabilities.json" public/build/
               mv "$temp_dir/manifest.json" public/build/
-              rm -rf "$temp_dir"
-              rm -f build.tar.gz
               php artisan view:clear
-            '
+              node scripts/build-history.mjs commit "$PWD" "$history"
+          DEPLOY_SCRIPT
+          encoded=$(base64 -w 0 deploy-remote.sh)
+          lock=/home/canghun13/finance-insight/storage/framework/cache/build-deployment.lock
+          ssh -i ~/.ssh/deploy_key canghun13@ssh-canghun13.alwaysdata.net \
+            "test ! -L '$lock' && exec flock -n '$lock' bash -c \"\$(printf %s '$encoded' | base64 -d)\"" < build.tar.gz

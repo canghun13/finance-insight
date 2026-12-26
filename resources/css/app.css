@@ -1,4 +1,7 @@
 @import 'tailwindcss';
+.build-recovery-notice { position: fixed; z-index: 2147483647; left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; max-width: 720px; margin: auto; padding: 16px; border: 1px solid #9a6819; border-radius: 10px; background: #fff8e6; color: #36280f; box-shadow: 0 8px 28px #0004; font-size: 14px; line-height: 1.5; }
+.build-recovery-notice button { min-height: 44px; padding: 8px 16px; border: 1px solid #5a4016; border-radius: 6px; background: #5a4016; color: white; font-weight: 700; }
+.build-recovery-notice button:focus-visible { outline: 3px solid #1769aa; outline-offset: 3px; }
 .auth-dialog { width: min(460px, calc(100% - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 28px 34px 30px; overflow-y: auto; border: 1px solid #e4eaf1; border-radius: 14px; background: #fff; color: #172338; box-shadow: 0 24px 80px #132b4a40; }
 .auth-dialog::backdrop { background: #10223bc4; }
 .auth-dialog-top { display: flex; align-items: center; justify-content: space-between; }
