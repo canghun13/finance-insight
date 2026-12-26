@@ -44,7 +44,7 @@ try {
     $app->instance(App\Services\StorageMaintenanceRunner::class, new App\Services\StorageMaintenanceRunner);
     if ($artisan::call('storage:maintenance-run', ['task' => 'backup-cleanup']) !== 0) throw new RuntimeException('real child command failed');
     $saved = array_map(fn ($file) => json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR), glob($tmp.'/storage/app/private/managed-backup-results/*.json'));
-    if (! count(array_filter($saved, fn ($row) => ($row['kind'] ?? '') === 'storage_maintenance' && ($row['task'] ?? '') === 'backup-cleanup' && ! empty($row['child_run_id'])))) throw new RuntimeException('real child result missing');
+    if (! count(array_filter($saved, fn ($row) => ($row['kind'] ?? '') === 'storage_maintenance' && ($row['task'] ?? '') === 'backup-cleanup' && ! empty($row['child_run_id']) && ($row['report_status'] ?? '') === 'refreshed'))) throw new RuntimeException('real child result or report status missing');
     echo "storage maintenance isolation passed\n";
 } finally {
     $items = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
