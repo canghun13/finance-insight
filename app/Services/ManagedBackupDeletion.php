@@ -7,11 +7,17 @@ use RuntimeException;
 /** Isolated-test-only deletion; the public command remains disabled. */
 class ManagedBackupDeletion
 {
-    public function delete(string $id, FinancialStorageReportLease $lease, ManagedBackupRecords $records, BackupRetentionPolicy $policy, FinancialAutomationStorageGuard $guard, ?callable $afterUnlink = null): array
+    public function isIsolated(): bool
     {
         $storage = storage_path();
         $tmp = realpath(sys_get_temp_dir());
-        if (! app()->environment('testing') || ! is_string($tmp) || realpath($storage) !== $storage || ! str_starts_with($storage, $tmp.'/')) throw new RuntimeException('isolated_test_required');
+        return app()->environment('testing') && is_string($tmp) && realpath($storage) === $storage && str_starts_with($storage, $tmp.'/');
+    }
+
+    public function delete(string $id, FinancialStorageReportLease $lease, ManagedBackupRecords $records, BackupRetentionPolicy $policy, FinancialAutomationStorageGuard $guard, ?callable $afterUnlink = null): array
+    {
+        $storage = storage_path();
+        if (! $this->isIsolated()) throw new RuntimeException('isolated_test_required');
         if (! preg_match('/\A[a-f0-9]{32}\z/', $id) || ! $lease->isActiveFor(config('financial_automation.quota_report_path'))) throw new RuntimeException('invalid_execution');
         $problem = $guard->check();
         if ($problem !== null && $problem !== 'quota_full') throw new RuntimeException('resource_guard');
@@ -27,7 +33,7 @@ class ManagedBackupDeletion
         if (($problem !== null && $problem !== 'quota_full') || ! $lease->isActiveFor(config('financial_automation.quota_report_path'))) throw new RuntimeException('resource_guard');
         clearstatcache(true, $path);
         $after = lstat($path);
-        $again = array_values(array_filter($records->candidateDetails($policy, time()), fn ($candidate) => $candidate === $row));
+        $again = array_values(array_filter($records->candidateDetails($policy, time(), $audit['id']), fn ($candidate) => $candidate === $row));
         if (! $after || count($again) !== 1 || $before['dev'] !== $after['dev'] || $before['ino'] !== $after['ino'] || $before['size'] !== $after['size'] || $before['mtime'] !== $after['mtime'] || $before['ctime'] !== $after['ctime']) throw new RuntimeException('file_changed');
         if (! unlink($path)) throw new RuntimeException('delete_failed');
         if ($afterUnlink) $afterUnlink();
