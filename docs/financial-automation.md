@@ -110,3 +110,9 @@ php artisan dart:automation-control resume 1
 `php artisan storage:cleanup-managed-backups` 또는 `--dry-run`은 현재 후보와 예상 용량을 기록하고 출력한다. 보존 정책 승인 전 실제 환경의 `--apply`는 실패하며 파일을 삭제하지 않는다. 개발 MariaDB 30일과 운영 SQLite 90일, 종류별 최신 3개 보호를 유지한다. 운영 SQLite를 30일로 단축하면 기존 제안보다 보호 기간이 짧아지므로 승인 전 적용하지 않는다.
 
 삭제 동작은 테스트 환경의 임시 저장 경로에서만 허용한다. 삭제 전 후보와 파일을 재확인하고 실행 기록을 남기며 이후 보고서를 갱신한다. 삭제 결과와 보고서 갱신 실패는 별도로 기록한다. 삭제 직후 중단된 `pending` 기록은 원본 기록과 파일 상태를 비교해 표시하되 자동으로 성공 처리하지 않고 해당 백업을 후보에서 제외한다. 확인되지 않은 확보량은 0으로 유지한다. 실제 환경에서 삭제 기능을 사용하려면 정책 승인과 별도의 안전한 활성화 구현이 필요하다.
+
+## 저장공간 관리 자동 실행 경로
+
+`php artisan storage:maintenance-run backup|backup-cleanup|build|composer`는 기본적으로 점검만 한다. `backup` 점검은 실제 백업을 만들지 않는다. `--execute`는 선택한 백업 생성, 빌드 정리 또는 프로젝트 전용 Composer 캐시 정리를 기존 명령으로 실행한다. `backup-cleanup`은 `--execute`를 지정해도 후보 점검만 수행한다. 이 명령은 예약을 등록하거나 활성화하지 않는다.
+
+실행은 전용 중복 실행 잠금을 사용하며, 기존 명령의 잠금과 공용 보고서 lease는 각 명령에서 획득한다. 자원 검사 실패는 보류하고 재호출할 수 있다. 실행 중 비정상 종료 또는 실패한 작업은 부분 변경 여부가 불확실하므로 재실행을 차단하고 기존 기록 확인이 필요하다. 실행 기록은 `storage/app/private/managed-backup-results`의 `kind=storage_maintenance`에 남으며, 확인할 수 없는 확보량과 보고서 결과는 추정하지 않는다.

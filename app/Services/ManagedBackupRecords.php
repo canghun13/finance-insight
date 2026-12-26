@@ -7,6 +7,17 @@ use RuntimeException;
 /** Records are advisory: neither this service nor the policy deletes backups. */
 class ManagedBackupRecords
 {
+    public function unresolvedMaintenance(string $task): bool
+    {
+        foreach (glob($this->directory().'/*.json') ?: [] as $path) {
+            if (is_link($path) || ! is_file($path)) throw new RuntimeException('unsafe_record');
+            $row = json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+            if (! is_array($row)) throw new RuntimeException('invalid_record');
+            if (($row['kind'] ?? null) === 'storage_maintenance' && ($row['task'] ?? null) === $task && in_array($row['status'] ?? null, ['running', 'failed'], true)) return true;
+        }
+        return false;
+    }
+
     private function directory(): string
     {
         $parent = storage_path('app/private');
