@@ -1,5 +1,16 @@
 import { test, expect } from './fixtures';
 
+test('발견 실행의 응답과 불일치 집계를 표시한다', async ({ page }) => {
+    await page.route('**/api/**', async route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path.endsWith('/api/session')) return route.fulfill({ json: { user: { id: 1, name: '관리자', email: 'admin@example.test', is_admin: true } } });
+        if (path.endsWith('/api/admin/financial-automation')) return route.fulfill({ json: { enabled: false, resource_error: null, resources: {}, thresholds: {}, jobs: { data: [], total: 0, current_page: 1, last_page: 1 }, discovery: { runs: [{ id: 1, window_start: '2025-04-01', window_end: '2025-04-07', detail_type: 'A003', status: 'completed', response_count: 4, duplicate_count: 1, mismatch_count: 1, candidate_count: 1, held_count: 2 }], events: [], targets: [] } } });
+        return route.abort();
+    });
+    await page.goto('./?view=admin&admin_tab=financial-automation');
+    await expect(page.getByText(/응답 4 · 중복 1 · 유형 불일치 1 · 후보 1 · 보류 2/)).toBeVisible();
+});
+
 test('수집 현황과 상세, 필터 및 탐색 상태를 복원한다', async ({ page }, testInfo) => {
     const job = { id: 17, year: 2025, report: '11013', status: 'paused', run_id: 20, attempts: 1, krx_listed_only: true, error_code: 'database_full', processed: 100, success: 95, missing: 3, failed: 2, last_run_at: '2026-01-01 12:00:00', available_at: null };
     await page.route('**/api/**', async route => {

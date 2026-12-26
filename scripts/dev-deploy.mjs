@@ -1,21 +1,12 @@
 import { watch, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { destination, host, readDevelopmentConfig } from './dev-target.mjs';
+import { destination, developmentKey, host, readDevelopmentConfig } from './dev-target.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const remote = `${destination}/public/build`;
-const key = process.env.FINANCE_INSIGHT_SSH_KEY || join(homedir(), '.ssh', 'laravel_deploy');
-
-const sshOptions = [
-    '-i', key,
-    '-o', 'IdentitiesOnly=yes',
-    '-o', 'BatchMode=yes',
-    '-o', 'StrictHostKeyChecking=yes',
-];
 
 let deployedHash = '';
 let timer;
@@ -34,6 +25,8 @@ function checkTarget() {
 
 function deploy() {
     if (!checkTarget()) return;
+    const key = developmentKey(readDevelopmentConfig(root));
+    const sshOptions = ['-i', key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes'];
     const start = Date.now();
 
     console.log('\n[BUILD] 빌드 시작');

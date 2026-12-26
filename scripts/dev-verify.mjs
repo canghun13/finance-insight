@@ -1,10 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, realpathSync, rmdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { destination, host, readDevelopmentConfig } from './dev-target.mjs';
+import { destination, developmentKey, host, readDevelopmentConfig } from './dev-target.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const names = ['js', 'types', 'build', 'sync', 'laravel', 'e2e'];
@@ -45,7 +44,7 @@ function main() {
     const lock = join(root, 'storage', 'framework', 'cache', 'dev-verify.lock');
     try { mkdirSync(lock); } catch { throw new Error('Verification lock exists or cannot be created'); }
     try {
-        const key = process.env.FINANCE_INSIGHT_SSH_KEY || join(homedir(), '.ssh', 'laravel_deploy');
+        const key = developmentKey(config);
         const ssh = ['-i', key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', host];
         const fileHash = path => createHash('sha256').update(readFileSync(join(root, path))).digest('hex');
         const results = execute(options.selected, step => {

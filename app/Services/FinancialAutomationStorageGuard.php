@@ -62,13 +62,13 @@ class FinancialAutomationStorageGuard
             'database_bytes' => $database, 'memory_bytes' => memory_get_usage(true), 'quota_free_bytes' => $quota, 'quota_report' => $quotaReport];
     }
 
-    public function check(): ?string
+    public function check(?array $values = null): ?string
     {
         foreach (['min_filesystem_free_bytes', 'max_database_bytes', 'max_memory_bytes'] as $key) {
             $value = config('financial_automation.'.$key);
             if (! ctype_digit((string) $value) || (int) $value < 1) return 'configuration';
         }
-        $values = $this->measurements();
+        $values ??= $this->measurements();
         if ($values['filesystem_free_bytes'] === null) return 'filesystem_unknown';
         if ($values['filesystem_free_bytes'] < (int) config('financial_automation.min_filesystem_free_bytes')) return 'filesystem_full';
         if ($values['database_bytes'] === null) return 'database_unknown';

@@ -82,6 +82,8 @@ try {
     if ($discovery) {
         $scan = DB::table('financial_discovery_runs')->insertGetId(['window_start' => '2025-01-01', 'window_end' => '2025-01-02', 'detail_type' => 'A003']);
         $event = DB::table('financial_disclosure_events')->insertGetId(['receipt' => '20250101000001', 'discovery_run_id' => $scan, 'company_id' => $company, 'corp_code' => '00000001', 'detail_type' => 'A003', 'report_name' => '분기보고서 (2025.03)', 'received_on' => '2025-01-01', 'year' => 2025, 'report' => '11013', 'status' => 'candidate']);
+        $observation = DB::table('financial_fiscal_observations')->insertGetId(['corp_code' => '00000001', 'closing_month' => 12, 'source' => 'dart_company', 'observed_at' => now()]);
+        DB::table('financial_fiscal_reviews')->insert(['event_id' => $event, 'status' => 'verified', 'observation_id' => $observation, 'verified_at' => now(), 'period_source' => 'dart_multi_accounts', 'period_start' => '2025-01-01', 'period_end' => '2025-03-31', 'evidence_receipt' => '20250101000001']);
         DB::table('financial_auto_targets')->insert(['company_id' => $company, 'year' => 2025, 'report' => '11013', 'event_id' => $event, 'status' => 'ready']);
     } elseif (Artisan::call('dart:automation-register', ['year' => '2025', 'report' => '11013']) !== 0) throw new RuntimeException('Registration failed.');
     foreach (['link', 'batch'] as $phase) {

@@ -25,6 +25,7 @@ class FinancialAutomationTest extends TestCase
         fwrite($this->quotaFile, json_encode(['status' => 'ok', 'method' => 'home_du_plus_mariadb_estimate', 'used_bytes' => 100, 'home_bytes' => 80, 'database_bytes' => 10, 'correction_bytes' => 10, 'limit_bytes' => 1000000, 'database_connection' => 'mysql', 'databases' => ['fixture'], 'measured_at' => time()]));
         fflush($this->quotaFile);
         config()->set('services.dart.key', 'fixture');
+        $this->mock(\App\Services\FinancialFiscalReview::class, fn ($mock) => $mock->shouldReceive('closingMonth')->andReturn(12));
         config()->set('financial_automation.quota_report_path', $path);
         config()->set('financial_automation.min_quota_free_bytes', 1);
         config()->set('financial_automation.min_filesystem_free_bytes', 1);

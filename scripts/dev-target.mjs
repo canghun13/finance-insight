@@ -1,9 +1,18 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 
 // This allowlist is independent of the editable SFTP configuration.
 export const host = 'canghun13@ssh-canghun13.alwaysdata.net';
 export const destination = '/home/canghun13/finance-insight-dev';
+
+// Reuse the already configured SFTP key if the conventional CLI key is absent.
+export function developmentKey(config, override = process.env.FINANCE_INSIGHT_SSH_KEY, fallback = join(homedir(), '.ssh', 'laravel_deploy')) {
+    if (override) return override;
+    if (existsSync(fallback)) return fallback;
+    if (typeof config.privateKeyPath === 'string' && isAbsolute(config.privateKeyPath) && existsSync(config.privateKeyPath)) return config.privateKeyPath;
+    return fallback;
+}
 
 export function selectDevelopmentConfig(parsed) {
     const entries = Array.isArray(parsed) ? parsed : [parsed];

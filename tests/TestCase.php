@@ -21,6 +21,9 @@ abstract class TestCase extends BaseTestCase
             throw new \RuntimeException('Tests require SQLite :memory:, foreign keys and isolated session, cache, queue and mail settings; check cached configuration.');
         }
 
+        // Tests may exercise discovery and collection only through explicit HTTP fakes.
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+
         return $app;
     }
 }

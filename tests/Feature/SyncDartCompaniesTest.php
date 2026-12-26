@@ -23,6 +23,24 @@ class SyncDartCompaniesTest extends TestCase
 
     private int $requestCount = 0;
 
+    public function test_resource_failure_before_commit_rolls_back_and_cleans_up(): void
+    {
+        $company = Company::create(['corp_code' => '00000001', 'stock_code' => '005930', 'corp_name' => 'Before', 'modify_date' => '2025-01-01', 'is_active' => true]);
+        $this->respondWithXml('<result>'.$this->row('00000001', '005930', 'After').'</result>');
+        try {
+            app(OpenDartService::class)->syncCompanies(function () use ($company) {
+                if (Company::find($company->id)->corp_name === 'After') throw new \RuntimeException('memory_limit');
+            });
+            $this->fail('Expected resource failure.');
+        } catch (\App\Services\DartSyncException $exception) {
+            $this->assertDatabaseHas('companies', ['id' => $company->id, 'corp_name' => 'Before', 'is_active' => true]);
+        }
+        $lock = fopen(storage_path('framework/cache/dart-companies.lock'), 'c');
+        $this->assertTrue(flock($lock, LOCK_EX | LOCK_NB));
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

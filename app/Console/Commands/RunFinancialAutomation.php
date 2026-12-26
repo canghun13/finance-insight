@@ -35,6 +35,7 @@ class RunFinancialAutomation extends Command
             try { $lease = app(\App\Services\FinancialAccountStorageReport::class)->beginExecution(); }
             catch (Throwable $exception) { $this->error('quota_unknown'); return self::FAILURE; }
             if (! $lease->isActiveFor(config('financial_automation.quota_report_path'))) return self::FAILURE;
+            if (Schema::hasTable('financial_discovery_provider_state') && DB::table('financial_discovery_provider_state')->where('id', 1)->where('available_at', '>', now())->exists()) return self::SUCCESS;
             // A provider-wide rate limit must not be bypassed by switching queues.
             if (DB::table('financial_automation_jobs')->where('error_code', 'limit')->where(function ($q) { $q->where('status', 'failed')->orWhere(function ($w) { $w->where('status', 'waiting')->where('available_at', '>', now()); }); })->exists()) return self::SUCCESS;
             if (Schema::hasTable('financial_auto_targets') && DB::table('financial_auto_targets')->where('reason', 'limit')->where(function ($q) { $q->where('status', 'held')->orWhere('available_at', '>', now()); })->exists()) return self::SUCCESS;
@@ -125,7 +126,7 @@ class RunFinancialAutomation extends Command
                 foreach ($targets as $target) {
                     $company = DB::table('companies')->find($target->company_id);
                     $event = DB::table('financial_disclosure_events')->find($target->event_id);
-                    $reason = ! $company || ! $company->is_active || ! $company->is_krx_listed ? 'company_unavailable' : (! $event || $event->status !== 'candidate' ? 'event_unavailable' : app(\App\Services\FinancialAutoTargetAssessment::class)->reason($company, (int) $target->year, $target->report));
+                    $reason = ! $company || ! $company->is_active || ! $company->is_krx_listed ? 'company_unavailable' : (! $event || $event->status !== 'candidate' ? 'event_unavailable' : (app(\App\Services\FinancialFiscalReview::class)->closingMonth($event) !== 12 ? 'fiscal_period_unknown' : app(\App\Services\FinancialAutoTargetAssessment::class)->reason($company, (int) $target->year, $target->report)));
                     if ($reason) DB::table('financial_auto_targets')->where('id', $target->id)->update(['status' => 'held', 'reason' => $reason, 'updated_at' => now()]);
                     else $ids[] = $target->id;
                 }
