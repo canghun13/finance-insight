@@ -61,12 +61,14 @@ class RunStorageMaintenance extends Command
                 if ($result['exit_code'] !== 0) {
                     $record['status'] = 'failed';
                     $record['reason'] = 'task_failed_check_task_record';
+                    $record['child_run_id'] = is_array($data) && is_string($data['run_id'] ?? null) ? $data['run_id'] : null;
                     $record['report_status'] = is_array($data) && in_array($data['report_status'] ?? null, ['refreshed', 'failed'], true) ? $data['report_status'] : 'unknown';
                 } else {
                     $record['status'] = $this->option('execute') && $task !== 'backup-cleanup' ? 'completed' : 'dry_run';
                     $value = $data['actual_reclaimed_bytes'] ?? $data['reclaimed_bytes'] ?? null;
                     if (is_int($value) && $value >= 0) $record['actual_reclaimed_bytes'] = $value;
-                    $record['report_status'] = is_array($data) && in_array($data['report_status'] ?? null, ['refreshed', 'failed'], true) ? $data['report_status'] : ($record['status'] === 'completed' ? 'refreshed' : 'unknown');
+                    // Each successful child command acquires a lease, which refreshes the report.
+                    $record['report_status'] = is_array($data) && in_array($data['report_status'] ?? null, ['refreshed', 'failed'], true) ? $data['report_status'] : 'refreshed';
                     $record['child_run_id'] = is_array($data) && is_string($data['run_id'] ?? null) ? $data['run_id'] : null;
                 }
             }

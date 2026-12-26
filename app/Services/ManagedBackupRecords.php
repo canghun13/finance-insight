@@ -7,6 +7,32 @@ use RuntimeException;
 /** Records are advisory: neither this service nor the policy deletes backups. */
 class ManagedBackupRecords
 {
+    public function completedBackupEvidence(mixed $id): bool
+    {
+        if (! is_string($id) || ! preg_match('/\A[a-f0-9]{32}\z/', $id)) return false;
+        $record = $this->directory().'/'.$id.'.json';
+        if (is_link($record) || ! is_file($record)) return false;
+        $row = json_decode(file_get_contents($record), true, 512, JSON_THROW_ON_ERROR);
+        $file = $row['file'] ?? null;
+        if (($row['id'] ?? null) !== $id || ($row['status'] ?? null) !== 'completed' || ($row['verified'] ?? null) !== true || ($row['report_status'] ?? null) !== 'refreshed'
+            || ! is_string($file) || ! preg_match('/\A[a-f0-9]{32}\.(?:sql|sqlite)\.gz\z/', $file)) return false;
+        $dir = storage_path('app/private/managed-backups'); $path = $dir.'/'.$file;
+        return realpath($dir) === $dir && ! is_link($path) && realpath($path) === $path && is_file($path) && (lstat($path)['nlink'] ?? 0) === 1
+            && filesize($path) === ($row['size_bytes'] ?? null) && hash_file('sha256', $path) === ($row['sha256'] ?? null);
+    }
+
+    public function maintenanceRecords(): array
+    {
+        $rows = [];
+        foreach (glob($this->directory().'/*.json') ?: [] as $path) {
+            if (is_link($path) || ! is_file($path)) throw new RuntimeException('unsafe_record');
+            $row = json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+            if (! is_array($row) || ! is_string($row['id'] ?? null) || ! preg_match('/\A[a-f0-9]{32}\z/', $row['id']) || basename($path) !== $row['id'].'.json') throw new RuntimeException('invalid_record');
+            if (($row['kind'] ?? null) === 'storage_maintenance' && in_array($row['status'] ?? null, ['running', 'failed'], true)) $rows[] = $row;
+        }
+        return $rows;
+    }
+
     public function unresolvedMaintenance(string $task): bool
     {
         foreach (glob($this->directory().'/*.json') ?: [] as $path) {

@@ -116,3 +116,5 @@ php artisan dart:automation-control resume 1
 `php artisan storage:maintenance-run backup|backup-cleanup|build|composer`는 기본적으로 점검만 한다. `backup` 점검은 실제 백업을 만들지 않는다. `--execute`는 선택한 백업 생성, 빌드 정리 또는 프로젝트 전용 Composer 캐시 정리를 기존 명령으로 실행한다. `backup-cleanup`은 `--execute`를 지정해도 후보 점검만 수행한다. 이 명령은 예약을 등록하거나 활성화하지 않는다.
 
 실행은 전용 중복 실행 잠금을 사용하며, 기존 명령의 잠금과 공용 보고서 lease는 각 명령에서 획득한다. 자원 검사 실패는 보류하고 재호출할 수 있다. 실행 중 비정상 종료 또는 실패한 작업은 부분 변경 여부가 불확실하므로 재실행을 차단하고 기존 기록 확인이 필요하다. 실행 기록은 `storage/app/private/managed-backup-results`의 `kind=storage_maintenance`에 남으며, 확인할 수 없는 확보량과 보고서 결과는 추정하지 않는다.
+
+`php artisan storage:maintenance-review`는 차단된 실행과 해제 가능 여부를 조회한다. `--release=실행ID`는 점검 모드의 실패·중단 또는 연결된 완료 백업 기록과 실제 압축 파일의 크기·해시 및 보고서 갱신이 모두 확인된 실행만 해제하고 기존 기록에 근거를 남긴다. 다른 실제 실행은 부분 변경 여부를 입증하지 못하므로 해제하지 않는다. 실행 중 잠금이 잡혀 있거나 공용 보고서·자원 검사가 실패하면 해제하지 않는다. 이전 기록의 `report_status=unknown`은 하위 작업의 최종 보고서 갱신 결과를 확인하지 못했다는 뜻이며 갱신 실패 또는 성공의 증거가 아니다. 성공한 하위 점검 명령은 공용 보고서 lease를 획득하므로 이후 기록에는 `refreshed`로 표시한다.
