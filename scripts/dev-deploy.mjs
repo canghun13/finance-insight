@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { destination, developmentKey, host, readDevelopmentConfig } from './dev-target.mjs';
+import { buildDeployCommand } from './build-deploy-command.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const remote = `${destination}/public/build`;
@@ -47,6 +48,7 @@ function deploy() {
             .map(file => `assets/${file}`),
         'fonts-manifest.json',
         'manifest.json',
+        'build-capabilities.json',
     ];
 
     const hash = createHash('sha256');
@@ -65,7 +67,7 @@ function deploy() {
 
     const archive = spawnSync('tar', [
         '-cf', '-', '-C', 'public/build',
-        'assets', 'fonts-manifest.json', 'manifest.json',
+        'assets', 'fonts-manifest.json', 'manifest.json', 'build-capabilities.json',
     ], { maxBuffer: 64 * 1024 * 1024 });
 
     if (archive.status !== 0) {
@@ -74,24 +76,17 @@ function deploy() {
         return;
     }
 
-    const command = [
-        'set -e',
-        `cd ${remote}`,
-        `test "$(pwd -P)" = '${remote}'`,
-        'tmp=$(mktemp -d .deploy-XXXXXX)',
-        'trap \'rm -rf "$tmp"\' EXIT',
-        'tar -xf - -C "$tmp"',
-        'test ! -L assets',
-        'mkdir -p assets',
-        'test -z "$(find assets -type l -print -quit)"',
-        'cp -an "$tmp/assets/." assets/',
-        'mv "$tmp/fonts-manifest.json" fonts-manifest.json',
-        'mv "$tmp/manifest.json" manifest.json',
-    ].join(' && ');
+    const command = buildDeployCommand(destination);
+
+    // flock uses the same file as BuildDeploymentLock. Its descriptor stays
+    // with the shell and its file-operation children if an SSH parent dies.
+    const lock = `${destination}/storage/framework/cache/build-deployment.lock`;
+    const encoded = Buffer.from(command, 'utf8').toString('base64');
+    const lockedCommand = `test ! -L '${lock}' && exec flock -n '${lock}' bash -c "$(printf %s '${encoded}' | base64 -d)"`;
 
     if (!checkTarget()) return;
     const upload = spawnSync('ssh', [
-        ...sshOptions, host, command,
+        ...sshOptions, host, lockedCommand,
     ], {
         input: archive.stdout,
         stdio: ['pipe', 'inherit', 'inherit'],
