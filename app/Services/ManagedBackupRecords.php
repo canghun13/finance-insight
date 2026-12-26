@@ -39,14 +39,19 @@ class ManagedBackupRecords
         } finally { if (is_file($temp)) unlink($temp); }
     }
 
-    public function candidates(BackupRetentionPolicy $policy, int $now): array
+    public function candidates(BackupRetentionPolicy $policy, int $now, ?string $ignorePendingAuditId = null): array
     {
         $records = [];
+        $pending = [];
         $backupDir = storage_path('app/private/managed-backups');
         foreach (glob($this->directory().'/*.json') ?: [] as $path) {
             if (is_link($path) || ! is_file($path)) throw new RuntimeException('unsafe_record');
             $row = json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
             if (! is_array($row) || ! preg_match('/\A[a-f0-9]{32}\z/', $row['id'] ?? '') || basename($path) !== $row['id'].'.json') throw new RuntimeException('invalid_record');
+            if (($row['kind'] ?? null) === 'backup_cleanup' && ($row['status'] ?? null) === 'pending' && $row['id'] !== $ignorePendingAuditId) {
+                if (! is_string($row['target'] ?? null) || ! preg_match('/\A[a-f0-9]{32}\z/', $row['target'])) throw new RuntimeException('invalid_record');
+                $pending[] = $row['target'];
+            }
             if (($row['status'] ?? null) !== 'completed' || ($row['verified'] ?? null) !== true) continue;
             $file = $row['file'] ?? '';
             if (! is_string($file) || ! preg_match('/\A[a-f0-9]{32}\.(?:sql|sqlite)\.gz\z/', $file)) throw new RuntimeException('invalid_record');
@@ -55,14 +60,14 @@ class ManagedBackupRecords
                 || filesize($full) !== ($row['size_bytes'] ?? null) || hash_file('sha256', $full) !== ($row['sha256'] ?? null)) continue;
             $records[] = ['id' => $row['id'], 'type' => $row['type'], 'completed_at' => $row['completed_at'], 'verified' => true, 'managed' => true];
         }
-        return $policy->candidates($records, $now);
+        return array_values(array_diff($policy->candidates($records, $now), $pending));
     }
 
     /** @return array<int, array{id:string,file:string,size_bytes:int}> */
-    public function candidateDetails(BackupRetentionPolicy $policy, int $now): array
+    public function candidateDetails(BackupRetentionPolicy $policy, int $now, ?string $ignorePendingAuditId = null): array
     {
         $details = [];
-        foreach ($this->candidates($policy, $now) as $id) {
+        foreach ($this->candidates($policy, $now, $ignorePendingAuditId) as $id) {
             $path = $this->directory().'/'.$id.'.json';
             if (is_link($path) || ! is_file($path)) throw new RuntimeException('unsafe_record');
             $row = json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
@@ -70,5 +75,33 @@ class ManagedBackupRecords
             $details[] = ['id' => $id, 'file' => $row['file'], 'size_bytes' => $row['size_bytes']];
         }
         return $details;
+    }
+
+    /** Interrupted deletion records remain on hold; absence is not proof of success. */
+    public function pendingReview(): array
+    {
+        $dir = $this->directory();
+        $base = storage_path('app/private/managed-backups');
+        $pending = [];
+        foreach (glob($dir.'/*.json') ?: [] as $path) {
+            if (is_link($path) || ! is_file($path)) throw new RuntimeException('unsafe_record');
+            $row = json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+            if (($row['kind'] ?? null) !== 'backup_cleanup' || ($row['status'] ?? null) !== 'pending') continue;
+            $target = $row['target'] ?? '';
+            $file = $row['file'] ?? '';
+            if (! is_string($target) || ! preg_match('/\A[a-f0-9]{32}\z/', $target) || ! is_string($file) || ! preg_match('/\A[a-f0-9]{32}\.(?:sql|sqlite)\.gz\z/', $file)) throw new RuntimeException('invalid_record');
+            $originalPath = $dir.'/'.$target.'.json';
+            if (is_link($originalPath) || ! is_file($originalPath)) throw new RuntimeException('invalid_record');
+            $original = json_decode(file_get_contents($originalPath), true, 512, JSON_THROW_ON_ERROR);
+            if (($original['id'] ?? null) !== $target || ($original['file'] ?? null) !== $file || ($original['status'] ?? null) !== 'completed' || ($original['verified'] ?? null) !== true) throw new RuntimeException('invalid_record');
+            if (realpath($base) !== $base) throw new RuntimeException('unsafe_backup_directory');
+            $full = $base.'/'.$file;
+            if (! file_exists($full) && ! is_link($full)) $state = 'absent_unconfirmed';
+            elseif (is_link($full) || realpath($full) !== $full || ! is_file($full) || (lstat($full)['nlink'] ?? 0) !== 1) $state = 'unsafe';
+            elseif (filesize($full) === ($original['size_bytes'] ?? null) && hash_file('sha256', $full) === ($original['sha256'] ?? null)) $state = 'matching_retained';
+            else $state = 'changed';
+            $pending[] = ['audit_id' => $row['id'], 'target' => $target, 'state' => $state];
+        }
+        return $pending;
     }
 }
